@@ -1,0 +1,234 @@
+/* Copyright 2026 Streetblock
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {
+  readSymbolicTrueType,
+  readTrueTypeMapping,
+  sfntSignature,
+  trueTypeGlyphCount,
+} from "../index.js";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+const words = (...values) => values.flatMap(n => [(n >>> 8) & 255, n & 255]);
+const zeros = n => new Uint8Array(n);
+const ascii = name => new TextEncoder().encode(name);
+
+// Only the fields consumed by the parser are populated. GID 2 is empty.
+function sfnt(overrides = {}) {
+  const tables = Object.entries({
+    head: zeros(54),
+    maxp: words(1, 0, 3),
+    loca: words(0, 5, 10, 10),
+    glyf: zeros(20),
+    ...overrides,
+  });
+  let start = 12 + 16 * tables.length;
+  const size = tables.reduce((n, [, bytes]) => n + bytes.length, start);
+  const bytes = zeros(size + 10).subarray(5, 5 + size);
+  bytes.set(words(1, 0, tables.length));
+  for (const [i, [tag, data]] of tables.entries()) {
+    const record = 12 + 16 * i;
+    bytes.set(ascii(tag), record);
+    bytes.set(words(0, start, 0, data.length), record + 8);
+    bytes.set(data, start);
+    start += data.length;
+  }
+  return bytes;
+}
+
+function cmap(...subtables) {
+  const records = words(0, subtables.length);
+  const data = [];
+  for (const [platform, encoding, bytes] of subtables) {
+    const offset = 4 + 8 * subtables.length + data.length;
+    records.push(...words(platform, encoding, 0, offset));
+    data.push(...bytes);
+  }
+  return [...records, ...data];
+}
+
+// A single code mapped by delta, followed by the required sentinel.
+function format4(code, gid) {
+  return [
+    ...words(4, 32, 0, 4, 4, 1, 0),
+    ...words(code, 0xffff, 0, code, 0xffff, gid - code, 1, 0, 0),
+  ];
+}
+
+const windows = [3, 1, format4(65, 1)];
+const mac = [1, 0, words(6, 14, 0, 65, 2, 2, 1)];
+
+test("SFNT signatures, short and long glyph offsets, and empty glyphs", () => {
+  const bytes = sfnt();
+  assert.ok(sfntSignature(bytes));
+  assert.equal(trueTypeGlyphCount(bytes), 3);
+  bytes.set(ascii("true"));
+  assert.ok(sfntSignature(bytes));
+  assert.equal(trueTypeGlyphCount(bytes), 3);
+  bytes.set(ascii("OTTO"));
+  assert.equal(sfntSignature(bytes), false);
+  assert.equal(trueTypeGlyphCount(bytes), null);
+  const head = zeros(54);
+  head[51] = 1;
+  const loca = words(0, 0, 0, 10, 0, 20, 0, 20);
+  assert.equal(trueTypeGlyphCount(sfnt({ head, loca })), 3);
+});
+
+test("invalid glyph indices and truncated views cannot borrow adjacent bytes", () => {
+  for (const loca of [
+    words(0, 5, 10),
+    words(0, 5, 10, 9),
+    words(0, 5, 10, 15),
+    words(0, 4, 10, 10),
+  ]) {
+    assert.equal(trueTypeGlyphCount(sfnt({ loca })), null);
+  }
+  const bytes = sfnt({ cmap: cmap(windows) });
+  const original = bytes.slice();
+  for (let i = 0; i < bytes.length; i++) {
+    const truncated = bytes.subarray(0, i);
+    assert.equal(trueTypeGlyphCount(truncated), null);
+    assert.equal(readTrueTypeMapping(truncated), null);
+    assert.equal(readSymbolicTrueType(truncated), null);
+  }
+  assert.deepEqual(bytes, original);
+});
+
+test("duplicate table tags and overlapping table ranges are rejected", () => {
+  const bytes = sfnt({ cmap: cmap(windows) });
+  bytes.set(ascii("head"), 12 + 16);
+  assert.equal(trueTypeGlyphCount(bytes), null);
+  const alias = sfnt({ cmap: cmap(windows), extra: [0] });
+  // Point the extra table at the first byte of head.
+  alias.copyWithin(12 + 5 * 16 + 8, 12 + 8, 12 + 12);
+  assert.equal(readTrueTypeMapping(alias), null);
+});
+
+test("Windows Unicode takes precedence over Mac format 6 except in native mode", () => {
+  const bytes = sfnt({ cmap: cmap(mac, windows) });
+  const original = bytes.slice();
+  const unicode = readTrueTypeMapping(bytes);
+  assert.equal(unicode.usesMac, false);
+  assert.equal(unicode.glyphIndex(65), 1);
+  assert.equal(unicode.glyphIndex(66), 0);
+  const native = readTrueTypeMapping(bytes, { nativeEncoding: true });
+  assert.equal(native.usesMac, true);
+  assert.equal(native.glyphIndex(65), 2);
+  assert.equal(native.glyphIndex(66), 1);
+  assert.equal(native.glyphIndex(67), 0);
+  assert.deepEqual(bytes, original);
+});
+
+test("Mac format 0 distinguishes unmapped bytes from out-of-range glyphs", () => {
+  const table = [...words(0, 262, 0), ...zeros(256)];
+  table[6 + 254] = 3;
+  table[6 + 255] = 2;
+  const bytes = sfnt({ cmap: cmap([1, 0, table]) });
+  for (const reader of [readTrueTypeMapping, readSymbolicTrueType]) {
+    const map = reader(bytes);
+    assert.equal(map.glyphIndex(253), 0);
+    assert.equal(map.glyphIndex(254), null);
+    assert.equal(map.glyphIndex(255), 2);
+    assert.equal(map.glyphIndex(256), null);
+  }
+});
+
+test("symbol page prefixes apply only to valid byte codes", () => {
+  for (const page of [0, 0xf0, 0xf1, 0xf2]) {
+    const symbol = [3, 0, format4((page << 8) + 65, 1)];
+    const bytes = sfnt({ cmap: cmap(mac, symbol) });
+    const mapping = readSymbolicTrueType(bytes);
+    assert.equal(mapping.glyphIndex(65), 1);
+    assert.equal(mapping.glyphIndex(66), 0);
+    for (const code of [-1, 1.5, 256, 0xf041]) {
+      assert.equal(mapping.glyphIndex(code), null);
+    }
+    assert.equal(readTrueTypeMapping(bytes, { nativeEncoding: true }), null);
+  }
+  const bad = sfnt({ cmap: cmap([3, 0, format4(0xf341, 1)]) });
+  assert.equal(readSymbolicTrueType(bad), null);
+});
+
+test("format 4 applies the delta only to nonzero glyph array entries", () => {
+  const table = [
+    ...words(4, 36, 0, 4, 4, 1, 0),
+    ...words(66, 0xffff, 0, 65, 0xffff, 1, 1, 4, 0, 1, 0),
+  ];
+  const read = () => readTrueTypeMapping(sfnt({ cmap: cmap([3, 1, table]) }));
+  const mapping = read();
+  assert.equal(mapping.glyphIndex(65), 2);
+  assert.equal(mapping.glyphIndex(66), 0);
+  for (const offset of [2, 3, 6]) {
+    table[29] = offset;
+    assert.equal(read(), null);
+  }
+});
+
+test("a duplicate or truncated preferred cmap does not fall back to Mac", () => {
+  const short = [3, 1, format4(65, 1).slice(0, -1)];
+  for (const data of [cmap(mac, windows, windows), cmap(mac, short)]) {
+    assert.equal(readTrueTypeMapping(sfnt({ cmap: data })), null);
+  }
+});
+
+const standardGlyphNames = Array.from({ length: 258 }, (_, i) => "g" + i);
+function withPost(post, overrides = {}) {
+  const bytes = sfnt({ cmap: cmap(windows), post, ...overrides });
+  return readTrueTypeMapping(bytes, { standardGlyphNames });
+}
+
+test("post formats 1 and 2 resolve standard and custom names", () => {
+  const version1 = withPost([...words(1, 0), ...zeros(28)], {
+    maxp: words(1, 0, 258),
+    loca: zeros(259 * 2),
+  });
+  assert.equal(version1.postGlyphIndex("g257"), 257);
+  const version2 = withPost([
+    ...words(2, 0),
+    ...zeros(28),
+    ...words(3, 0, 36, 258),
+    3,
+    ...ascii("alt"),
+  ]);
+  assert.equal(version2.postGlyphIndex("g36"), 1);
+  assert.equal(version2.postGlyphIndex("alt"), 2);
+  assert.equal(version2.postGlyphIndex("absent"), 0);
+});
+
+test("incomplete standard name tables leave post lookups unresolved", () => {
+  const bytes = sfnt({
+    cmap: cmap(windows),
+    post: [...words(1, 0), ...zeros(28)],
+    maxp: words(1, 0, 258),
+    loca: zeros(259 * 2),
+  });
+  for (const names of [undefined, [], new Array(258), Array(258).fill("")]) {
+    const map = readTrueTypeMapping(bytes, { standardGlyphNames: names });
+    assert.equal(map.postGlyphIndex("A"), null);
+    assert.equal(map.glyphIndex(65), 1);
+  }
+});
+
+test("ambiguous or damaged post names remain distinct from absent names", () => {
+  const header = [...words(2, 0), ...zeros(28), ...words(3, 0, 36)];
+  const duplicate = withPost([...header, ...words(36)]);
+  assert.equal(duplicate.postGlyphIndex("g36"), null);
+  const truncated = withPost([...header, ...words(258), 4, ...ascii("alt")]);
+  assert.equal(truncated.postGlyphIndex("alt"), null);
+  assert.equal(truncated.glyphIndex(65), 1);
+  const noNames = withPost([...words(3, 0), ...zeros(28)]);
+  assert.equal(noNames.postGlyphIndex("g36"), 0);
+});

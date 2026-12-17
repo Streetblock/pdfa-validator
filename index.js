@@ -18,6 +18,12 @@ export { inspectCalculator } from "./calculator.js";
 export { inspectJpxCodestream } from "./jpx_codestream.js";
 export { inspectJpxAlpha } from "./jpx.js";
 export {
+  readSymbolicTrueType,
+  readTrueTypeMapping,
+  sfntSignature,
+  trueTypeGlyphCount,
+} from "./truetype.js";
+export {
   checkType1CounterControl,
   MAX_TYPE1_COUNTER_ARGS,
 } from "./type1_counter.js";

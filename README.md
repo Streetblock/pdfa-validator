@@ -2,8 +2,8 @@
 
 This dependency-free ESM package inspects scalar Type 4 calculator programs used as
 soft-mask transfer functions, JPEG 2000 images in JP2 containers and selected
-Type 1 font structures. A document-level PDF/A decision also requires a PDF
-parser, profile rules and a report.
+TrueType and Type 1 font structures. A document-level PDF/A decision also
+requires a PDF parser, profile rules and a report.
 
 The checks run locally in Node, browsers and web workers. Clone this repository
 and import the entry point directly. The `private` flag prevents accidental
@@ -70,6 +70,32 @@ const stream = inspectJpxCodestream(jp2Bytes);
 
 Neither check decodes image packets or verifies rendered pixels. The caller
 handles PDF filters, document-wide limits, object reuse, rule IDs and locations.
+
+## TrueType API v1
+
+Pass the original, decoded font program as a `Uint8Array`. Keep its bytes
+unchanged while using a reader. Readers work on the supplied view and do
+not repair the font.
+
+- `sfntSignature(bytes)` checks the TrueType signature only.
+- `trueTypeGlyphCount(bytes)` checks the glyph count and the offsets in
+  `loca` against `glyf`. An empty outline is allowed. It returns the count
+  or `null` if it cannot be verified.
+- `readSymbolicTrueType(bytes)` returns a reader for byte codes in the
+  Windows Symbol or Macintosh subtable. Its `glyphIndex(code)` returns
+  a glyph ID without inferring Unicode.
+- `readTrueTypeMapping(bytes, { nativeEncoding, standardGlyphNames })`
+  prefers Windows Unicode over Macintosh. The optional `nativeEncoding`
+  flag selects Macintosh and excludes Windows Symbol. Use `usesMac` to
+  select the input to `glyphIndex(code)` (one Macintosh byte or a 16-bit
+  Windows code). Supply the standard 258 Macintosh glyph names in order
+  to resolve `post` formats 1 and 2 through `postGlyphIndex(name)`.
+
+Both readers return `null` for unsupported or ambiguous input. A lookup
+returns a positive glyph ID for a mapping, zero for an unmapped code or
+name (including glyph zero), and `null` for an unverified result. The
+caller applies the PDF encoding, controls fallback to names and decides
+whether the mapping satisfies the document's profile.
 
 ## Type 1 API v1
 
