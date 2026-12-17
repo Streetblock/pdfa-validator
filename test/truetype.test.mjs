@@ -14,6 +14,7 @@
  */
 
 import {
+  checkTrueTypeEncoding,
   readSymbolicTrueType,
   readTrueTypeMapping,
   sfntSignature,
@@ -126,10 +127,49 @@ test("Windows Unicode takes precedence over Mac format 6 except in native mode",
   assert.equal(unicode.glyphIndex(66), 0);
   const native = readTrueTypeMapping(bytes, { nativeEncoding: true });
   assert.equal(native.usesMac, true);
+  assert.equal(native.hasWindowsUnicode, true);
   assert.equal(native.glyphIndex(65), 2);
   assert.equal(native.glyphIndex(66), 1);
   assert.equal(native.glyphIndex(67), 0);
   assert.deepEqual(bytes, original);
+});
+
+test("non-symbolic encoding requires an explicit permitted base", () => {
+  for (const [baseEncoding, status] of [
+    ["WinAnsiEncoding", "pass"],
+    ["MacRomanEncoding", "pass"],
+    ["MacExpertEncoding", "fail"],
+    ["StandardEncoding", "fail"],
+    [null, "fail"],
+    [undefined, "unknown"],
+  ]) {
+    assert.equal(
+      checkTrueTypeEncoding({ baseEncoding, hasDifferences: false }).status,
+      status
+    );
+  }
+});
+
+test("Differences requires Adobe names and an embedded Windows Unicode cmap", () => {
+  const check = changes =>
+    checkTrueTypeEncoding({
+      baseEncoding: "WinAnsiEncoding",
+      hasDifferences: true,
+      allNamesInGlyphList: true,
+      embedded: true,
+      ...changes,
+    }).status;
+  const win = readTrueTypeMapping(sfnt({ cmap: cmap(windows) }));
+  const macOnly = readTrueTypeMapping(sfnt({ cmap: cmap(mac) }));
+  assert.equal(check(win), "pass");
+  assert.equal(check(macOnly), "fail");
+  assert.equal(check({ hasWindowsUnicode: null }), "unknown");
+  assert.equal(check({ hasDifferences: undefined }), "unknown");
+  assert.equal(check({ allNamesInGlyphList: false, embedded: false }), "fail");
+  assert.equal(check({ allNamesInGlyphList: undefined, ...win }), "unknown");
+  assert.equal(check({ embedded: false }), "pass");
+  assert.equal(check({ embedded: undefined }), "unknown");
+  assert.equal(check({ hasDifferences: false, ...macOnly }), "pass");
 });
 
 test("Mac format 0 distinguishes unmapped bytes from out-of-range glyphs", () => {

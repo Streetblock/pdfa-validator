@@ -378,13 +378,17 @@ function readTrueTypeMapping(
     return null;
   }
   const { tables, count } = source;
-  const cmap = readCmap(tables.get("cmap"), nativeEncoding);
+  const table = tables.get("cmap");
+  const preferred = readCmap(table, false);
+  const cmap = nativeEncoding ? readCmap(table, true) : preferred;
   if (cmap === null || (nativeEncoding && !cmap)) {
     return null;
   }
   let postGlyphs;
   return {
     usesMac: cmap?.usesMac ?? false,
+    // A native lookup may use Macintosh even when (3, 1) is present.
+    hasWindowsUnicode: preferred === null ? null : preferred?.usesMac === false,
     glyphIndex(code) {
       const limit = cmap?.usesMac ? 0xff : 0xffff;
       if (!Number.isInteger(code) || code < 0 || code > limit) {
@@ -411,7 +415,61 @@ function readTrueTypeMapping(
   };
 }
 
+// PDF/A-3, 6.2.11.6-2. Only for non-symbolic simple TrueType fonts.
+// The caller resolves the dictionary and checks every declared glyph name,
+// including unused entries and those superseded by later Differences.
+function checkTrueTypeEncoding({
+  baseEncoding,
+  hasDifferences,
+  allNamesInGlyphList,
+  embedded,
+  hasWindowsUnicode,
+}) {
+  if (
+    baseEncoding !== undefined &&
+    baseEncoding !== "WinAnsiEncoding" &&
+    baseEncoding !== "MacRomanEncoding"
+  ) {
+    return {
+      status: "fail",
+      detail:
+        "Encoding or BaseEncoding must be WinAnsiEncoding or MacRomanEncoding.",
+    };
+  }
+  if (hasDifferences && allNamesInGlyphList === false) {
+    return {
+      status: "fail",
+      detail: "Differences contains a name outside the Adobe Glyph List.",
+    };
+  }
+  if (hasDifferences && embedded && hasWindowsUnicode === false) {
+    return {
+      status: "fail",
+      detail:
+        "Differences requires a Microsoft Unicode (3, 1) cmap in the embedded TrueType program.",
+    };
+  }
+  const differencesVerified =
+    hasDifferences === false ||
+    (hasDifferences === true &&
+      allNamesInGlyphList === true &&
+      (embedded === false ||
+        (embedded === true && hasWindowsUnicode === true)));
+  if (baseEncoding === undefined || !differencesVerified) {
+    return {
+      status: "unknown",
+      detail:
+        "The original encoding or the required Unicode cmap could not be verified.",
+    };
+  }
+  return {
+    status: "pass",
+    detail: "The non-symbolic TrueType encoding meets the PDF/A requirements.",
+  };
+}
+
 export {
+  checkTrueTypeEncoding,
   readSymbolicTrueType,
   readTrueTypeMapping,
   sfntSignature,

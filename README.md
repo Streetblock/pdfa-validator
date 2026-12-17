@@ -90,12 +90,22 @@ not repair the font.
   select the input to `glyphIndex(code)` (one Macintosh byte or a 16-bit
   Windows code). Supply the standard 258 Macintosh glyph names in order
   to resolve `post` formats 1 and 2 through `postGlyphIndex(name)`.
+  The `hasWindowsUnicode` field reports the availability of a verified
+  Microsoft Unicode (3, 1) subtable independently of a native Mac lookup.
 
 Both readers return `null` for unsupported or ambiguous input. A lookup
 returns a positive glyph ID for a mapping, zero for an unmapped code or
 name (including glyph zero), and `null` for an unverified result. The
 caller applies the PDF encoding, controls fallback to names and decides
 whether the mapping satisfies the document's profile.
+
+For a non-symbolic simple TrueType font, `checkTrueTypeEncoding` checks
+PDF/A-3 rule `6.2.11.6-2` and returns a status and detail. Pass the resolved
+`baseEncoding` name without the slash (`null` for absent, `undefined` for
+unresolved) and `hasDifferences`. Even an empty array counts as present.
+When present, supply `allNamesInGlyphList` for every declared name,
+`embedded` for the original font program and its `hasWindowsUnicode` flag.
+The encoding check is independent of glyph presence and ToUnicode coverage.
 
 ## Type 1 API v1
 
