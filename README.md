@@ -1,12 +1,19 @@
 # Streetblock PDF/A validator
 
-This private ESM package inspects scalar Type 4 calculator programs used as
+This dependency-free ESM package inspects scalar Type 4 calculator programs used as
 soft-mask transfer functions, JPEG 2000 images in JP2 containers and selected
-Type 1 font structures. A document-level PDF/A
-decision also requires a PDF parser, profile rules and a report.
+Type 1 font structures. A document-level PDF/A decision also requires a PDF
+parser, profile rules and a report.
 
-The package runs locally in Node, browsers and web workers. Copy the package
-directory or import its entry point directly. It has no runtime dependencies.
+The checks run locally in Node, browsers and web workers. Clone this repository
+and import the entry point directly. The `private` flag prevents accidental
+publication to npm.
+
+```sh
+git clone https://github.com/Streetblock/pdfa-validator.git
+cd pdfa-validator
+node --test test/*.test.mjs
+```
 
 ```js
 import { inspectCalculator } from "./index.js";
@@ -101,3 +108,14 @@ checkType1OutlineBounds([0, 0, 3, 3], outline); // "pass"
 
 Run `node --test test/*.test.mjs` from this directory. No PDF.js build or
 dependency installation is needed.
+
+## Integration and license
+
+This repository is the source of the checks originally developed in the
+[Streetblock PDF.js fork](https://github.com/Streetblock/pdf.js/tree/b38b01a331ce8486a6e50a9d13ec08b53d2837f8/packages/pdfa-validator).
+Its history includes the six source files from before their extraction.
+The fork pins a commit as a Git submodule and bundles the checks into its
+worker. The viewer can therefore inspect PDF data without downloading code
+from GitHub at runtime.
+
+Licensed under the [Apache License 2.0](LICENSE).

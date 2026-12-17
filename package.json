@@ -1,6 +1,11 @@
 {
   "name": "@streetblock/pdfa-validator",
   "version": "0.3.0",
+  "description": "Local PDF/A checks for Type 1 fonts, JPEG 2000 and Type 4 calculator functions",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Streetblock/pdfa-validator.git"
+  },
   "private": true,
   "type": "module",
   "exports": "./index.js",
