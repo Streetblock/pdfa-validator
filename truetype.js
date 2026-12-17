@@ -191,7 +191,7 @@ function readCmapSubtable(cmap, offset, kind) {
   if (format === 4 && length >= 24 && length % 2 === 0) {
     return readFormat4(view, kind === "symbol");
   }
-  if (kind === "mac" && format === 0 && length === 262) {
+  if (kind !== "symbol" && format === 0 && length === 262) {
     return code => (code < 256 ? view.getUint8(6 + code) : 0);
   }
   if (kind === "mac" && format === 6 && length >= 10) {
@@ -216,7 +216,8 @@ function readCmapDirectory(cmap) {
   if (!count || count > MAX_CMAP_RECORDS || directoryEnd > cmap.byteLength) {
     return null;
   }
-  let mac, symbol, windows;
+  let mac, symbol;
+  const windows = [];
   for (let at = 4; at < directoryEnd; at += 8) {
     const platform = cmap.getUint16(at);
     const encoding = cmap.getUint16(at + 2);
@@ -226,7 +227,7 @@ function readCmapDirectory(cmap) {
     } else if (platform === 3 && encoding === 0) {
       symbol = symbol === undefined ? offset : null;
     } else if (platform === 3 && encoding === 1) {
-      windows = windows === undefined ? offset : null;
+      windows.push(offset);
     }
   }
   return { directoryEnd, mac, symbol, windows };
@@ -239,16 +240,44 @@ function readCmap(cmap, nativeEncoding) {
     return null;
   }
   const { directoryEnd, mac, windows } = directory;
-  const usesMac = nativeEncoding || windows === undefined;
-  const offset = usesMac ? mac : windows;
-  if (offset === undefined) {
+  const usesMac = nativeEncoding || !windows.length;
+  if (usesMac && mac === undefined) {
     return undefined;
   }
-  if (offset === null || offset < directoryEnd) {
-    return null;
+  // Never pick a duplicate (3, 1) record by directory order. All candidates
+  // must be readable and agree for the particular code. Disjoint ranges
+  // bound the work to the table size, including for repeated offsets.
+  const offsets = usesMac ? [mac] : [...new Set(windows)].sort((a, b) => a - b);
+  const lookups = [];
+  let end = directoryEnd;
+  for (const offset of offsets) {
+    if (offset === null || offset < end) {
+      return null;
+    }
+    const lookup = readCmapSubtable(cmap, offset, usesMac ? "mac" : "windows");
+    if (!lookup) {
+      return null;
+    }
+    lookups.push(lookup);
+    end = offset + cmap.getUint16(offset + 2);
   }
-  const lookup = readCmapSubtable(cmap, offset, usesMac ? "mac" : "windows");
-  return lookup && { lookup, usesMac };
+  // A format 0 byte table can establish glyph presence, but the Windows
+  // Unicode BMP encoding requires a unique format 4 record in OpenType.
+  const verified =
+    !usesMac && windows.length === 1 && cmap.getUint16(windows[0]) === 4;
+  return {
+    usesMac,
+    hasWindowsUnicode: usesMac ? false : verified || null,
+    lookup(code) {
+      const gid = lookups[0](code);
+      for (let i = 1; i < lookups.length; i++) {
+        if (lookups[i](code) !== gid) {
+          return null;
+        }
+      }
+      return gid;
+    },
+  };
 }
 
 function readPostGlyphs(post, count, standardGlyphNames) {
@@ -384,18 +413,26 @@ function readTrueTypeMapping(
   if (cmap === null || (nativeEncoding && !cmap)) {
     return null;
   }
+  function lookup(code) {
+    const limit = cmap?.usesMac ? 0xff : 0xffff;
+    if (!Number.isInteger(code) || code < 0 || code > limit) {
+      return null;
+    }
+    return cmap ? cmap.lookup(code) : 0;
+  }
   let postGlyphs;
   return {
     usesMac: cmap?.usesMac ?? false,
     // A native lookup may use Macintosh even when (3, 1) is present.
-    hasWindowsUnicode: preferred === null ? null : preferred?.usesMac === false,
+    hasWindowsUnicode:
+      preferred === undefined ? false : (preferred?.hasWindowsUnicode ?? null),
     glyphIndex(code) {
-      const limit = cmap?.usesMac ? 0xff : 0xffff;
-      if (!Number.isInteger(code) || code < 0 || code > limit) {
-        return null;
-      }
-      const gid = cmap?.lookup(code) ?? 0;
-      return gid < count ? gid : null;
+      const gid = lookup(code);
+      return gid !== null && gid < count ? gid : null;
+    },
+    isGlyphIndexOutOfRange(code) {
+      const gid = lookup(code);
+      return gid !== null && gid >= count;
     },
     postGlyphIndex(name) {
       if (postGlyphs === undefined) {
@@ -468,7 +505,63 @@ function checkTrueTypeEncoding({
   };
 }
 
+// PDF/A-3, 6.2.11.6-3. A dictionary without a resolvable base is not
+// evidence of absence. It cannot establish a named encoding either.
+function checkSymbolicTrueTypeEncoding({ hasEncoding, baseEncoding }) {
+  if (hasEncoding === false) {
+    return {
+      status: "pass",
+      detail: "The symbolic TrueType font has no PDF Encoding entry.",
+    };
+  }
+  if (hasEncoding === true && typeof baseEncoding === "string") {
+    return {
+      status: "fail",
+      detail: "A symbolic TrueType font must not specify a PDF encoding.",
+    };
+  }
+  return {
+    status: "unknown",
+    detail: "The symbolic font's PDF encoding could not be established.",
+  };
+}
+
+// PDF/A-3, 6.2.11.6-4 counts encoding records, even if they share bytes.
+// The existence of an encoding does not prove that a glyph can be read.
+function checkSymbolicTrueTypeCmap(bytes) {
+  const cmap = readOriginalTrueType(bytes)?.tables.get("cmap");
+  const directory = readCmapDirectory(cmap);
+  const unknown = {
+    status: "unknown",
+    detail: "The original TrueType cmap directory could not be verified.",
+  };
+  if (!directory) {
+    return unknown;
+  }
+  const { directoryEnd, symbol } = directory;
+  for (let at = 4; at < directoryEnd; at += 8) {
+    const offset = cmap.getUint32(at + 4);
+    if (offset < directoryEnd || offset + 6 > cmap.byteLength) {
+      return unknown;
+    }
+  }
+  if (cmap.getUint16(2) !== 1 && symbol === undefined) {
+    return {
+      status: "fail",
+      detail:
+        "A symbolic TrueType font with multiple cmap encodings requires Microsoft Symbol (3, 0).",
+    };
+  }
+  return {
+    status: "pass",
+    detail:
+      "The symbolic font has one cmap encoding or a Microsoft Symbol (3, 0) record.",
+  };
+}
+
 export {
+  checkSymbolicTrueTypeCmap,
+  checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
   readSymbolicTrueType,
   readTrueTypeMapping,

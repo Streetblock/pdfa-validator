@@ -92,6 +92,12 @@ not repair the font.
   to resolve `post` formats 1 and 2 through `postGlyphIndex(name)`.
   The `hasWindowsUnicode` field reports the availability of a verified
   Microsoft Unicode (3, 1) subtable independently of a native Mac lookup.
+  Windows format 0 and duplicate (3, 1) records leave this field `null`.
+  Their glyph IDs remain usable when all readable records agree on a code.
+  A damaged candidate or conflicting IDs leave the lookup unresolved.
+  For a `null` lookup, `isGlyphIndexOutOfRange(code)` identifies a known
+  index beyond the original glyph array. Such an index cannot select a
+  glyph and must not trigger a fallback to `post`.
 
 Both readers return `null` for unsupported or ambiguous input. A lookup
 returns a positive glyph ID for a mapping, zero for an unmapped code or
@@ -106,6 +112,19 @@ unresolved) and `hasDifferences`. Even an empty array counts as present.
 When present, supply `allNamesInGlyphList` for every declared name,
 `embedded` for the original font program and its `hasWindowsUnicode` flag.
 The encoding check is independent of glyph presence and ToUnicode coverage.
+
+For symbolic simple TrueType fonts, use the following two checks independently
+of glyph lookup, including in rendering mode 3.
+
+- `checkSymbolicTrueTypeEncoding({ hasEncoding, baseEncoding })` checks
+  rule `6.2.11.6-3`. Set `hasEncoding` to false for an absent PDF entry,
+  true for a resolved entry and undefined for an unreadable one. A direct
+  name or a named base fails. A dictionary without a resolved base stays
+  unknown, since it is present but does not establish a named encoding.
+- `checkSymbolicTrueTypeCmap(bytes)` checks rule `6.2.11.6-4` on an
+  embedded program. It counts encoding records even when offsets are
+  shared. Multiple records require Microsoft Symbol (3, 0). A damaged
+  directory leaves the result unknown.
 
 ## Type 1 API v1
 

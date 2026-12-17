@@ -14,6 +14,8 @@
  */
 
 import {
+  checkSymbolicTrueTypeCmap,
+  checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
   readSymbolicTrueType,
   readTrueTypeMapping,
@@ -71,6 +73,47 @@ function format4(code, gid) {
 
 const windows = [3, 1, format4(65, 1)];
 const mac = [1, 0, words(6, 14, 0, 65, 2, 2, 1)];
+
+test("symbolic TrueType distinguishes absent, named and unresolved PDF encodings", () => {
+  for (const [hasEncoding, baseEncoding, status] of [
+    [false, null, "pass"],
+    [true, "WinAnsiEncoding", "fail"],
+    [true, "PrivateEncoding", "fail"],
+    [true, null, "unknown"],
+    [true, undefined, "unknown"],
+    [undefined, undefined, "unknown"],
+  ]) {
+    assert.equal(
+      checkSymbolicTrueTypeEncoding({ hasEncoding, baseEncoding }).status,
+      status
+    );
+  }
+});
+
+test("symbolic TrueType checks encoding records independently of glyph selection", () => {
+  const symbol = [3, 0, format4(0xf041, 1)];
+  const shared = cmap([0, 3, windows[2]], windows);
+  shared.splice(16, 4, ...words(0, 20));
+  const damaged = cmap(mac, symbol);
+  damaged.splice(16, 4, ...words(0, 4));
+  for (const [data, status] of [
+    [cmap(mac), "pass"],
+    [cmap(windows), "pass"],
+    [cmap(mac, symbol), "pass"],
+    [cmap(symbol, windows, mac), "pass"],
+    [cmap(mac, windows), "fail"],
+    [shared, "fail"],
+    [damaged, "unknown"],
+    [cmap(mac).slice(0, 12), "unknown"],
+    [cmap(), "unknown"],
+  ]) {
+    assert.equal(
+      checkSymbolicTrueTypeCmap(sfnt({ cmap: data })).status,
+      status
+    );
+  }
+  assert.equal(checkSymbolicTrueTypeCmap(sfnt()).status, "unknown");
+});
 
 test("SFNT signatures, short and long glyph offsets, and empty glyphs", () => {
   const bytes = sfnt();
@@ -217,11 +260,82 @@ test("format 4 applies the delta only to nonzero glyph array entries", () => {
   }
 });
 
-test("a duplicate or truncated preferred cmap does not fall back to Mac", () => {
+test("Windows format 0 supplies glyph IDs without proving a standard Unicode cmap", () => {
+  const table = [...words(0, 262, 0), ...zeros(256)];
+  table[6 + 65] = 1;
+  table[6 + 255] = 2;
+  const map = readTrueTypeMapping(sfnt({ cmap: cmap(mac, [3, 1, table]) }));
+  assert.equal(map.usesMac, false);
+  assert.equal(map.hasWindowsUnicode, null);
+  assert.equal(map.glyphIndex(65), 1);
+  assert.equal(map.glyphIndex(66), 0);
+  assert.equal(map.glyphIndex(255), 2);
+  assert.equal(map.glyphIndex(256), 0);
+  assert.equal(map.glyphIndex(0x10000), null);
+  assert.equal(readSymbolicTrueType(sfnt({ cmap: cmap([3, 0, table]) })), null);
+});
+
+test("glyphs beyond maxp are distinct from an absent or unresolved mapping", () => {
+  const data = cmap([3, 1, format4(65, 3)]);
+  const map = readTrueTypeMapping(sfnt({ cmap: data }));
+  assert.equal(map.glyphIndex(65), null);
+  assert.equal(map.isGlyphIndexOutOfRange(65), true);
+  assert.equal(map.glyphIndex(66), 0);
+  for (const code of [66, -1, 0x10000, 65.5, "65", NaN]) {
+    assert.equal(map.isGlyphIndexOutOfRange(code), false);
+  }
+  const normal = readTrueTypeMapping(sfnt({ cmap: cmap(mac) }));
+  assert.equal(normal.isGlyphIndexOutOfRange(65), false);
+  assert.equal(normal.isGlyphIndexOutOfRange(256), false);
+});
+
+test("duplicate Windows records only establish results on which all agree", () => {
+  const other = [3, 1, format4(67, 1)];
+  for (const data of [cmap(mac, windows, other), cmap(mac, other, windows)]) {
+    const map = readTrueTypeMapping(sfnt({ cmap: data }));
+    assert.equal(map.usesMac, false);
+    assert.equal(map.hasWindowsUnicode, null);
+    assert.equal(map.glyphIndex(65), null);
+    assert.equal(map.glyphIndex(66), 0);
+    assert.equal(map.glyphIndex(67), null);
+    assert.equal(map.isGlyphIndexOutOfRange(65), false);
+  }
+  const same = readTrueTypeMapping(sfnt({ cmap: cmap(mac, windows, windows) }));
+  assert.equal(same.glyphIndex(65), 1);
+  const shared = cmap(windows, windows);
+  shared.copyWithin(16, 8, 12);
+  const alias = readTrueTypeMapping(sfnt({ cmap: shared }));
+  assert.equal(alias.glyphIndex(65), 1);
+  assert.equal(alias.hasWindowsUnicode, null);
+  const invalid = [3, 1, format4(65, 3)];
+  const mixed = readTrueTypeMapping(sfnt({ cmap: cmap(windows, invalid) }));
+  assert.equal(mixed.glyphIndex(65), null);
+  assert.equal(mixed.isGlyphIndexOutOfRange(65), false);
+});
+
+test("a damaged preferred cmap does not fall back to another record", () => {
   const short = [3, 1, format4(65, 1).slice(0, -1)];
-  for (const data of [cmap(mac, windows, windows), cmap(mac, short)]) {
+  const nested = [...words(0, 262, 0), ...format4(65, 1), ...zeros(224)];
+  const overlap = cmap([3, 1, nested], windows);
+  // Both subtables are readable, but the second overlaps the first.
+  overlap[18] = 0;
+  overlap[19] = 26;
+  const shortZero = [3, 1, [...words(0, 261, 0), ...zeros(255)]];
+  for (const data of [
+    cmap(mac, windows, short),
+    cmap(mac, short),
+    overlap,
+    cmap(shortZero),
+  ]) {
     assert.equal(readTrueTypeMapping(sfnt({ cmap: data })), null);
   }
+  const broken = cmap(mac, windows);
+  broken[16] = 0xff;
+  const native = readTrueTypeMapping(sfnt({ cmap: broken }), {
+    nativeEncoding: true,
+  });
+  assert.equal(native.glyphIndex(65), 2);
+  assert.equal(native.hasWindowsUnicode, null);
 });
 
 const standardGlyphNames = Array.from({ length: 258 }, (_, i) => "g" + i);

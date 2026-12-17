@@ -18,6 +18,8 @@ export { inspectCalculator } from "./calculator.js";
 export { inspectJpxCodestream } from "./jpx_codestream.js";
 export { inspectJpxAlpha } from "./jpx.js";
 export {
+  checkSymbolicTrueTypeCmap,
+  checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
   readSymbolicTrueType,
   readTrueTypeMapping,
