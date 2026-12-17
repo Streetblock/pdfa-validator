@@ -71,6 +71,18 @@ const stream = inspectJpxCodestream(jp2Bytes);
 Neither check decodes image packets or verifies rendered pixels. The caller
 handles PDF filters, document-wide limits, object reuse, rule IDs and locations.
 
+## CID collections API v1
+
+`predefinedCidSystem(name)` returns the immutable registry, ordering and
+supplement from ISO 32000-1:2008, Tables 118 and 119. A name outside
+Table 118 returns `null`, even when a renderer knows that CMap.
+
+`checkCidSystemInfo(font, encoding)` compares the two resolved collections
+for PDF/A-3 rule `6.2.11.3.1-1`. The caller handles the Identity-H and
+Identity-V exceptions and resolves PDF objects. Pass `null` for a missing
+dictionary and `undefined` for an unreadable one. A matching CIDFont may
+use an equal or lower supplement. The result is `pass`, `fail` or `unknown`.
+
 ## TrueType API v1
 
 Pass the original, decoded font program as a `Uint8Array`. Keep its bytes

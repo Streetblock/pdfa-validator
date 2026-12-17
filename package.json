@@ -13,6 +13,7 @@
     "apiVersion": 1,
     "checks": {
       "type4Calculator": "calculator.js",
+      "cidSystem": "cid.js",
       "jpxAlpha": "jpx.js",
       "jpxCodestream": "jpx_codestream.js",
       "trueType": "truetype.js",
@@ -24,6 +25,7 @@
   "files": [
     "index.js",
     "calculator.js",
+    "cid.js",
     "jpx.js",
     "jpx_codestream.js",
     "truetype.js",
