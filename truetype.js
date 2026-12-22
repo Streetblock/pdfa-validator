@@ -366,7 +366,24 @@ function readOriginalTrueType(bytes) {
   return { tables, count };
 }
 
-function readSymbolicTrueType(bytes) {
+// An unreadable directory cannot prove that the required native mapping
+// is absent. Inspect distinct ranges once, allowing shared Unicode tables.
+function verifiedOtherCmaps(cmap, directoryEnd) {
+  const offsets = new Set();
+  for (let at = 4; at < directoryEnd; at += 8) {
+    offsets.add(cmap.getUint32(at + 4));
+  }
+  let end = directoryEnd;
+  for (const offset of [...offsets].sort((a, b) => a - b)) {
+    if (offset < end || !readCmapSubtable(cmap, offset, "windows")) {
+      return false;
+    }
+    end = offset + cmap.getUint16(offset + 2);
+  }
+  return true;
+}
+
+function inspectNativeTrueType(bytes) {
   const source = readOriginalTrueType(bytes);
   const cmap = source?.tables.get("cmap");
   const directory = readCmapDirectory(cmap);
@@ -376,6 +393,11 @@ function readSymbolicTrueType(bytes) {
   const { directoryEnd, mac, symbol } = directory;
   const usesMac = symbol === undefined;
   const offset = usesMac ? mac : symbol;
+  if (offset === undefined) {
+    return verifiedOtherCmaps(cmap, directoryEnd)
+      ? { status: "missing" }
+      : null;
+  }
   if (!Number.isInteger(offset) || offset < directoryEnd) {
     return null;
   }
@@ -383,17 +405,30 @@ function readSymbolicTrueType(bytes) {
   if (!lookup) {
     return null;
   }
+  function index(code) {
+    return Number.isInteger(code) && code >= 0 && code <= 255
+      ? lookup(code)
+      : null;
+  }
   return {
+    status: "mapped",
+    usesMac,
     // GID 0 confirms an unmapped code. An index beyond the original glyph
     // count is malformed, and these glyph indexes provide no Unicode value.
     glyphIndex(code) {
-      if (!Number.isInteger(code) || code < 0 || code > 255) {
-        return null;
-      }
-      const gid = lookup(code);
-      return gid < source.count ? gid : null;
+      const gid = index(code);
+      return gid !== null && gid < source.count ? gid : null;
+    },
+    isGlyphIndexOutOfRange(code) {
+      const gid = index(code);
+      return gid !== null && gid >= source.count;
     },
   };
+}
+
+function readSymbolicTrueType(bytes) {
+  const result = inspectNativeTrueType(bytes);
+  return result?.status === "mapped" ? result : null;
 }
 
 // Keep the cmap and post results separate. The caller decides which
@@ -563,6 +598,7 @@ export {
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
+  inspectNativeTrueType,
   readSymbolicTrueType,
   readTrueTypeMapping,
   sfntSignature,

@@ -17,6 +17,7 @@ import {
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
+  inspectNativeTrueType,
   readSymbolicTrueType,
   readTrueTypeMapping,
   sfntSignature,
@@ -73,6 +74,57 @@ function format4(code, gid) {
 
 const windows = [3, 1, format4(65, 1)];
 const mac = [1, 0, words(6, 14, 0, 65, 2, 2, 1)];
+
+test("native mapping absence requires readable original subtables", () => {
+  const shared = cmap([0, 3, windows[2]], windows);
+  shared.splice(16, 4, ...words(0, 20));
+  for (const data of [
+    cmap(windows),
+    shared,
+    cmap(windows, [0, 3, windows[2]]),
+  ]) {
+    const bytes = sfnt({ cmap: data });
+    assert.deepEqual(inspectNativeTrueType(bytes), { status: "missing" });
+    assert.equal(readSymbolicTrueType(bytes), null);
+  }
+  const overlap = cmap(windows, windows);
+  overlap.splice(16, 4, ...words(0, 24));
+  const inDirectory = cmap(windows);
+  inDirectory.splice(8, 4, ...words(0, 4));
+  for (const data of [
+    cmap(),
+    cmap(windows).slice(0, -1),
+    overlap,
+    inDirectory,
+    cmap(mac, mac),
+    cmap([0, 4, words(12, 0, 0, 12, 0, 0)]),
+    cmap([3, 0, words(4, 24, 0)], mac),
+  ]) {
+    assert.equal(inspectNativeTrueType(sfnt({ cmap: data })), null);
+  }
+  assert.equal(inspectNativeTrueType(sfnt()), null);
+});
+
+test("native mapping prefers Symbol over Macintosh without deriving Unicode", () => {
+  const symbol = [3, 0, format4(0xf041, 1)];
+  const reader = inspectNativeTrueType(
+    sfnt({ cmap: cmap(windows, mac, symbol) })
+  );
+  assert.equal(reader.status, "mapped");
+  assert.equal(reader.usesMac, false);
+  assert.equal(reader.glyphIndex(65), 1);
+  assert.equal(reader.glyphIndex(66), 0);
+  assert.equal(reader.glyphIndex(256), null);
+  assert.equal(reader.isGlyphIndexOutOfRange(256), false);
+  const roman = inspectNativeTrueType(sfnt({ cmap: cmap(windows, mac) }));
+  assert.equal(roman.usesMac, true);
+  assert.equal(roman.glyphIndex(65), 2);
+  const invalid = inspectNativeTrueType(
+    sfnt({ cmap: cmap([3, 0, format4(0xf041, 3)]) })
+  );
+  assert.equal(invalid.glyphIndex(65), null);
+  assert.equal(invalid.isGlyphIndexOutOfRange(65), true);
+});
 
 test("symbolic TrueType distinguishes absent, named and unresolved PDF encodings", () => {
   for (const [hasEncoding, baseEncoding, status] of [

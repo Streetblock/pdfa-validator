@@ -93,6 +93,12 @@ not repair the font.
 - `trueTypeGlyphCount(bytes)` checks the glyph count and the offsets in
   `loca` against `glyf`. An empty outline is allowed. It returns the count
   or `null` if it cannot be verified.
+- `inspectNativeTrueType(bytes)` distinguishes a verified missing native
+  mapping (`status: "missing"`) from an unreadable or unsupported mapping
+  (`null`). A reader with `status: "mapped"` selects Microsoft Symbol
+  (3, 0) first, then Macintosh Roman (1, 0) if Symbol is absent. Check
+  `usesMac`, `glyphIndex(code)` and `isGlyphIndexOutOfRange(code)` on this
+  reader. Missing coverage alone does not prove that GID 0 was selected.
 - `readSymbolicTrueType(bytes)` returns a reader for byte codes in the
   Windows Symbol or Macintosh subtable. Its `glyphIndex(code)` returns
   a glyph ID without inferring Unicode.

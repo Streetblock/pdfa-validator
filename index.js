@@ -22,6 +22,7 @@ export {
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
+  inspectNativeTrueType,
   readSymbolicTrueType,
   readTrueTypeMapping,
   sfntSignature,
