@@ -413,9 +413,13 @@ class Jp2HeaderInspection {
       };
     }
     if (type !== mode) {
-      unknown(
-        "The embedded opacity type and PDF alpha mode require interpretation outside this inspection."
-      );
+      // Both nonzero modes use the verified opacity channel (ISO 32000-1,
+      // Table 89). The page blending check does not depend on preblending.
+      return {
+        status: "unknown",
+        transparent: true,
+        detail: `One opacity channel covers all colours. JP2 cdef type ${type} and /SMaskInData ${mode} leave preblending unresolved.`,
+      };
     }
     return {
       status: "pass",
@@ -430,9 +434,10 @@ function headerInspection(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.length > 4 * 1024 * 1024) {
     unknown("The original JPEG 2000 bytes exceed the supported input limit.");
   }
-  if (bytes.length >= 2 && bytes[0] === 255 && bytes[1] === 79) {
-    unknown(
-      "A raw JPEG 2000 codestream is outside the supported JP2 wrapper inspection."
+  // ISO 32000-1, 7.4.9 requires a complete file at the JPXDecode boundary.
+  if (bytes[0] === 0xff && bytes[1] === 0x4f) {
+    fail(
+      "JPXDecode input starts with a raw SOC marker instead of the required JP2 or JPX signature box."
     );
   }
   return new Jp2HeaderInspection(bytes);

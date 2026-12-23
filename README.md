@@ -46,11 +46,13 @@ The package does not access the DOM, PDF.js objects, invoices or files.
 
 ## JPEG 2000 API v1
 
-Pass the original JP2 file as a `Uint8Array` view after removing any outer
-filters. Both checks are synchronous, read only the supplied view and leave
-the bytes intact. The input limit is 4 MiB. Raw codestreams without a JP2
-wrapper, unsupported JPX extensions and exhausted inspection budgets can
-return `unknown`.
+Pass the complete input to `JPXDecode` as a `Uint8Array` view after removing
+any outer filters. Both checks are synchronous, read only the supplied view
+and leave the bytes intact. The input limit is 4 MiB. A bare codestream
+starting with SOC (`FF 4F`) lacks the signature box of the required
+[JP2 or JPX file](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=44)
+and fails the wrapper check. Unsupported JPX extensions and exhausted
+inspection budgets can return `unknown`.
 
 ```js
 import { inspectJpxAlpha, inspectJpxCodestream } from "./index.js";
@@ -63,6 +65,11 @@ const stream = inspectJpxCodestream(jp2Bytes);
   for the supplied `SMaskInData` mode (0 ignores opacity, 1 uses opacity,
   2 uses premultiplied opacity). In addition to `status` and `detail`, it
   returns `transparent` as `true`, `false` or `null` for inconclusive evidence.
+  Use this field independently for the
+  [page blending check](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-6210-2).
+  When one unsigned opacity channel covers all colours and the nonzero
+  PDF mode disagrees with its `cdef` type, `transparent` is `true` while
+  `status` stays `unknown`. Preblending remains unresolved.
 - `inspectJpxCodestream(bytes)` checks the first contained codestream, including
   marker segments, tile-part boundaries and the final EOC marker. Once the
   wrapper is resolved, `counts` records header segments, tile parts, tiles and
@@ -70,6 +77,9 @@ const stream = inspectJpxCodestream(jp2Bytes);
 
 Neither check decodes image packets or verifies rendered pixels. The caller
 handles PDF filters, document-wide limits, object reuse, rule IDs and locations.
+An unresolved outer filter leaves the input unavailable. It supplies no
+evidence of zero channels or zero bit depth. In the gray + alpha fixture,
+the two components represent one colour channel and one opacity channel.
 
 ## CID collections API v1
 

@@ -16,7 +16,11 @@
 import { inspectJpxAlpha, inspectJpxCodestream } from "../index.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { grayAlphaBase64 } from "./jp2-fixture.mjs";
+import {
+  grayAlphaBase64,
+  premultipliedBase64,
+  rgbaBase64,
+} from "./jp2-fixture.mjs";
 import { test } from "node:test";
 
 const image = Buffer.from(grayAlphaBase64, "base64");
@@ -44,7 +48,7 @@ test("both checks respect the supplied byte view and preserve the input", () => 
 
 for (const [mode, status, transparent] of [
   [0, "pass", false],
-  [2, "unknown", null],
+  [2, "unknown", true],
   [3, "unknown", null],
 ]) {
   test(`straight opacity with embedded alpha mode ${mode}`, () => {
@@ -53,6 +57,45 @@ for (const [mode, status, transparent] of [
     assert.equal(result.transparent, transparent);
   });
 }
+
+for (const [sample, type] of [
+  [rgbaBase64, 1],
+  [premultipliedBase64, 2],
+]) {
+  test(`cdef type ${type} establishes transparency even when preblending is unresolved`, () => {
+    const bytes = Buffer.from(sample, "base64");
+    const original = Buffer.from(bytes);
+    for (const mode of [0, 1, 2]) {
+      const result = inspectJpxAlpha(bytes, mode);
+      assert.equal(result.transparent, mode !== 0);
+      if (mode && mode !== type) {
+        assert.equal(result.status, "unknown");
+        assert.ok(result.detail.includes(`cdef type ${type}`));
+        assert.ok(result.detail.includes(`/SMaskInData ${mode}`));
+      } else {
+        assert.equal(result.status, "pass", result.detail);
+      }
+    }
+    assert.equal(inspectJpxCodestream(bytes).status, "pass");
+    assert.deepEqual(bytes, original);
+  });
+}
+
+test("a nonzero mode alone cannot prove a usable opacity channel", () => {
+  const rgba = Buffer.from(rgbaBase64, "base64");
+  const entry = rgba.indexOf("cdef") + 4 + 2 + 3 * 6;
+  for (const [offset, value, status] of [
+    [0, 0, "unknown"], // Both colour and opacity roles on channel 0.
+    [2, 65535, "unknown"], // Unspecified channel type.
+    [4, 1, "fail"], // Only the red channel is covered.
+  ]) {
+    const bytes = Buffer.from(rgba);
+    bytes.writeUInt16BE(value, entry + offset);
+    const alpha = inspectJpxAlpha(bytes, 2);
+    assert.equal(alpha.status, status, alpha.detail);
+    assert.equal(alpha.transparent, null);
+  }
+});
 
 test("the second channel definition determines the opacity type", () => {
   const bytes = Buffer.from(image);
@@ -78,8 +121,19 @@ function checkWrapper(bytes, status, reason) {
   });
 }
 
-test("a raw codestream is outside JP2 inspection", () => {
-  checkWrapper(image.subarray(image.indexOf("jp2c") + 4), "unknown", /raw/);
+test("JPXDecode requires the file wrapper even around a valid codestream", () => {
+  for (const bytes of [image, Buffer.from(rgbaBase64, "base64")]) {
+    const raw = bytes.subarray(bytes.indexOf("jp2c") + 4);
+    assert.equal(raw.readUInt32BE(), 0xff4fff51); // SOC followed by SIZ.
+    assert.equal(inspectJpxCodestream(bytes).status, "pass");
+    checkWrapper(raw, "fail", /JPXDecode.*signature box/);
+  }
+});
+
+test("a boxed JPX extension is distinct from a missing wrapper", () => {
+  const bytes = Buffer.from(image);
+  bytes.write("jpx ", bytes.indexOf("ftyp") + 4);
+  checkWrapper(bytes, "unknown", /JPX brands/);
 });
 
 test("a truncated container cannot expose a partial codestream", () => {
