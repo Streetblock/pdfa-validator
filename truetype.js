@@ -368,52 +368,133 @@ function readOriginalTrueType(bytes) {
   return { tables, count };
 }
 
-// A non-empty loca slot alone is insufficient: it can contain just a header,
-// instructions or a broken outline. Check the simple glyph data through the
-// last coordinate. Composite references require separate validation.
+// Six times the signed area of a closed TrueType contour. A line A -> B
+// contributes 3(A x B), a quadratic A -> Q -> B contributes
+// 2(A x Q + Q x B) + A x B. Implied midpoints are exact halves. With
+// int16 coordinates and at most 65536 points the sum is exact in Number.
+function contourArea6(x, y, flags, first, last) {
+  let area = 0;
+  for (let i = first; i <= last; i++) {
+    const next = i === last ? first : i + 1;
+    if (flags[i] & 1) {
+      if (flags[next] & 1) {
+        area += 3 * (x[i] * y[next] - y[i] * x[next]);
+      }
+      continue;
+    }
+    // Each off-curve control point owns its entire quadratic segment.
+    const prev = i === first ? last : i - 1;
+    const ax = flags[prev] & 1 ? x[prev] : (x[prev] + x[i]) / 2;
+    const ay = flags[prev] & 1 ? y[prev] : (y[prev] + y[i]) / 2;
+    const bx = flags[next] & 1 ? x[next] : (x[next] + x[i]) / 2;
+    const by = flags[next] & 1 ? y[next] : (y[next] + y[i]) / 2;
+    area +=
+      2 * (ax * y[i] - ay * x[i] + x[i] * by - y[i] * bx) +
+      (ax * by - ay * bx);
+  }
+  return area;
+}
+
+// A non-empty loca slot and a declared bounding box alone cannot establish
+// an outline. Composite references require separate validation.
 function hasSimpleOutline(glyf, start, end) {
   if (end - start < 14) {
     return false;
   }
   const contours = glyf.getInt16(start);
+  const xMin = glyf.getInt16(start + 2),
+    yMin = glyf.getInt16(start + 4),
+    xMax = glyf.getInt16(start + 6),
+    yMax = glyf.getInt16(start + 8);
   let pos = start + 10;
   if (
     contours <= 0 ||
     pos + 2 * contours + 2 > end ||
-    glyf.getInt16(start + 2) >= glyf.getInt16(start + 6) ||
-    glyf.getInt16(start + 4) >= glyf.getInt16(start + 8)
+    xMin >= xMax ||
+    yMin >= yMax
   ) {
     return false;
   }
-  let points = 0,
-    hasContour = false;
+  let points = 0;
   for (let i = 0; i < contours; i++, pos += 2) {
     const last = glyf.getUint16(pos);
     if (last < points) {
       return false;
     }
-    hasContour ||= last + 1 - points >= 3;
     points = last + 1;
   }
   pos += 2 + glyf.getUint16(pos);
-  let coordinates = 0;
-  while (points > 0) {
+  // Bound expansion of repeated flags with no coordinate data relative
+  // to the glyph's own byte range, even across many candidate CIDs.
+  if (pos > end || points < 3 || points > 4 * (end - start)) {
+    return false;
+  }
+  const flags = new Uint8Array(points);
+  for (let i = 0; i < points; ) {
     if (pos >= end) {
       return false;
     }
     const flag = glyf.getUint8(pos++);
-    if (flag & 0x80 || (flag & 8 && pos >= end)) {
+    if (
+      flag & 0x80 ||
+      (flag & 0x40 && i && !(flags[0] & 0x40)) ||
+      (flag & 8 && pos >= end)
+    ) {
       return false;
     }
     const run = flag & 8 ? 1 + glyf.getUint8(pos++) : 1;
-    const x = flag & 2 ? 1 : flag & 16 ? 0 : 2;
-    const y = flag & 4 ? 1 : flag & 32 ? 0 : 2;
-    coordinates += run * (x + y);
-    points -= run;
+    if (i + run > points) {
+      return false;
+    }
+    flags.fill(flag, i, i + run);
+    i += run;
   }
-  return (
-    hasContour && points === 0 && coordinates > 0 && pos + coordinates <= end
-  );
+
+  // X deltas precede all Y deltas. Neither accumulator resets between
+  // contours. The declared extrema include off-curve control points.
+  function readAxis(short, sameOrPositive, min, max) {
+    const values = new Int16Array(points);
+    let value = 0,
+      sawMin = false,
+      sawMax = false;
+    for (let i = 0; i < points; i++) {
+      const flag = flags[i];
+      if (flag & short) {
+        if (pos >= end) {
+          return null;
+        }
+        const delta = glyf.getUint8(pos++);
+        value += flag & sameOrPositive ? delta : -delta;
+      } else if (!(flag & sameOrPositive)) {
+        if (pos + 2 > end) {
+          return null;
+        }
+        value += glyf.getInt16(pos);
+        pos += 2;
+      }
+      if (value < min || value > max) {
+        return null;
+      }
+      sawMin ||= value === min;
+      sawMax ||= value === max;
+      values[i] = value;
+    }
+    return sawMin && sawMax ? values : null;
+  }
+  const x = readAxis(2, 16, xMin, xMax);
+  const y = x && readAxis(4, 32, yMin, yMax);
+  if (!y) {
+    return false;
+  }
+  let area = 0,
+    first = 0;
+  for (let i = 0; i < contours; i++) {
+    const last = glyf.getUint16(start + 10 + 2 * i);
+    area += contourArea6(x, y, flags, first, last);
+    first = last + 1;
+  }
+  // Zero can mean cancellation or a retraced path. Neither proves absence.
+  return area !== 0;
 }
 
 function readCidOutlines(bytes) {

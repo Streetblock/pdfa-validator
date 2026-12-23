@@ -131,13 +131,23 @@ and [Korea1 hanja](https://ccjktype.fonts.adobe.com/2012/01/afdko-features-tips-
 It includes unused CIDs and respects the first applicable supplement.
 The witness must have a unique nonzero GID, a structurally readable
 [simple outline](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf)
-and, when supplied, a matching CIDSet bit. This checks mapping and
-outline data without trying to recognize the drawing.
+and, when supplied, a matching CIDSet bit. The reader decodes both
+coordinate streams within the glyph's own `loca` range. The extrema of
+all points, including off-curve controls, must match the declared box.
+The signed areas of the line and quadratic segments must have a nonzero
+sum across the glyph. Cancellation is inconclusive, even for a visible
+glyph. To bound work on repeated flags the reader inspects at most four
+points per byte of glyph data. An inconclusive candidate is skipped and
+the search continues. The check neither executes hinting instructions
+nor attempts to recognize the drawing.
 
 Absent a witness, the result stays `unknown`. This includes Adobe-Identity,
 composite outlines alone and subsets with only Latin CIDs. Neither
 ToUnicode nor a native TrueType cmap supplies the missing standard names.
 Identity-H/V selects CIDs independently of the descendant's collection.
+For example, the synthetic Adobe-Identity regression maps U+002D, U+00AD
+and U+2010 to GID 882 in a font with nameless `post` format 3. Even a
+valid outline at that index leaves both flag choices open.
 
 ## TrueType API v1
 

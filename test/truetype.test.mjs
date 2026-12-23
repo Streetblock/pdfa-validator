@@ -129,6 +129,96 @@ test("CID identity needs a known descendant and an actual nonempty glyph", () =>
   );
 });
 
+test("CID witnesses require real coordinate extents and nonzero signed area", () => {
+  const repeated = [...triangle.slice(0, 14), 0x31, 0x3f, 1];
+  for (const [label, outline] of [
+    ["one point", [...triangle.slice(0, -3), 0, 0, 0]],
+    ["flat", [...triangle.slice(0, -3), 10, 10, 0]],
+    ["outside the box", [...triangle.slice(0, -3), 11, 11, 10]],
+    ["loose box", [...triangle.slice(0, -3), 9, 9, 10]],
+    ["diagonal", [...repeated, 5, 5, 5, 5, 0]],
+    // (0,0) -> (10,0) -> (10,10) -> (10,0) -> close.
+    ["retraced", [
+      ...words(1, 0, 0, 10, 10, 3, 0),
+      0x31, 0x33, 0x35, 0x15, 10, 10, 10, 0,
+    ]],
+    ["late overlap flag", triangle.with(15, 0x73)],
+  ]) {
+    const bytes = cidProgram(outline);
+    for (const flags of [4, 32]) {
+      assert.equal(checkCid(1125, { flags, bytes }).status, "unknown", label);
+    }
+  }
+});
+
+test("CID contours decode repeated flags, signed deltas and quadratic curves", () => {
+  for (const outline of [
+    triangle.with(14, 0x71),
+    [...triangle.slice(0, 14), 0x31, 0x3f, 1, 10, 0, 0, 10, 0],
+    // Two signed 16-bit streams, with negative origins and deltas.
+    [
+      ...words(1, -500, -400, 500, 300, 2, 0),
+      0x09, 2,
+      ...words(-500, 1000, -500, -400, 0, 700),
+    ],
+    // All points off curve. The implied on-curve points are midpoints.
+    [...words(1, 0, 0, 9, 7, 2, 0), 0x30, 0x32, 0x26, 9, 9, 7],
+    // The control point reaches y=10 even though the curve does not.
+    [...words(1, 0, 0, 10, 10, 2, 0), 0x31, 0x36, 0x17, 5, 5, 10, 10, 0],
+  ]) {
+    const bytes = cidProgram(outline);
+    const original = bytes.slice();
+    assert.equal(checkCid(1125, { flags: 4, bytes }).status, "pass");
+    assert.equal(checkCid(1125, { flags: 32, bytes }).status, "fail");
+    assert.deepEqual(bytes, original);
+  }
+});
+
+test("CID area includes all contours and the actual quadratic segments", () => {
+  // (0,0) Q(3,6) (6,0) has area -12. The second contour is a triangle
+  // of area 3h. Treating the control polygon as the curve gives -18.
+  for (const h of [4, 6]) {
+    const bytes = cidProgram([
+      ...words(2, 0, 0, 6, 6, 2, 5, 0),
+      1, 0, 1, 1, 1, 1,
+      ...words(0, 3, 3, -6, 6, -6, 0, 6, -6, 0, 0, h),
+    ]);
+    assert.equal(checkCid(1125, { bytes }).status, h === 4 ? "unknown" : "pass");
+    assert.equal(
+      checkCid(1125, { bytes, flags: 32 }).status,
+      h === 4 ? "unknown" : "fail"
+    );
+  }
+});
+
+test("CID repeated point work is bounded by the individual glyph size", () => {
+  // The same triangle in 22 bytes, with 88 or 89 expanded points.
+  for (const n of [86, 87]) {
+    const bytes = cidProgram([
+      ...words(1, 0, 0, 10, 10, n + 1, 0),
+      0x39, n - 1, 0x33, 0x27, 10, 10, 10, 0,
+    ]);
+    assert.equal(
+      checkCid(1125, { bytes }).status,
+      n === 86 ? "pass" : "unknown"
+    );
+  }
+});
+
+test("an invalid CID outline cannot hide a later independent witness", () => {
+  const cidToGid = cidMap(1126, 2);
+  cidToGid.set(words(1), 2 * 1125);
+  const bytes = sfnt({
+    loca: words(0, 0, 10, 20),
+    glyf: [...triangle.slice(0, -3), 0, 0, 0, ...triangle],
+  });
+  for (const flags of [4, 32]) {
+    const result = checkCid(1125, { flags, bytes, cidToGid });
+    assert.equal(result.status, flags === 4 ? "pass" : "fail");
+    assert.match(result.detail, /CID 1126 maps to embedded GID 2/);
+  }
+});
+
 test("ambiguous, malformed and incomplete CID evidence cannot decide either class", () => {
   for (const cid of [0, 34, 1124, 7478, 8284, 65535]) {
     assert.equal(checkCid(cid).status, "unknown");
@@ -226,6 +316,37 @@ function format4(code, gid) {
 
 const windows = [3, 1, format4(65, 1)];
 const mac = [1, 0, words(6, 14, 0, 65, 2, 2, 1)];
+
+test("Adobe-Identity with a real outline and native Unicode aliases stays open", () => {
+  // Synthetic version of the FeRD Calibri-Bold ambiguity. These three
+  // Unicode values share a single GID with no post name.
+  const gid = 882;
+  const codes = [0x002d, 0x00ad, 0x2010];
+  const table = words(
+    4, 48, 0, 8, 8, 2, 0,
+    ...codes, 0xffff, 0, ...codes, 0xffff,
+    ...codes.map(code => gid - code), 1, 0, 0, 0, 0
+  );
+  const loca = zeros(2 * (gid + 2));
+  loca.set(words(triangle.length / 2), 2 * (gid + 1));
+  const bytes = sfnt({
+    maxp: words(1, 0, gid + 1),
+    loca,
+    glyf: triangle,
+    cmap: cmap([3, 1, table]),
+    post: [...words(3, 0), ...zeros(28)],
+  });
+  const mapping = readTrueTypeMapping(bytes);
+  for (const code of codes) {
+    assert.equal(mapping.glyphIndex(code), gid);
+  }
+  const system = { registry: "Adobe", ordering: "Identity", supplement: 0 };
+  for (const flags of [4, 32]) {
+    const result = checkCid(gid, { flags, system, bytes, cidToGid: "Identity" });
+    assert.equal(result.status, "unknown");
+    assert.match(result.detail, /Adobe-Identity/);
+  }
+});
 
 test("native mapping absence requires readable original subtables", () => {
   const shared = cmap([0, 3, windows[2]], windows);
