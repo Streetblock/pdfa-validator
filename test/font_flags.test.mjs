@@ -15,7 +15,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkFontFlags } from "../index.js";
+import { checkFontFlags, checkReservedFontFlags } from "../index.js";
 
 test("font descriptors require exactly one of Symbolic and Nonsymbolic", () => {
   for (const [flags, status, evidence] of [
@@ -41,6 +41,43 @@ test("other flags cannot change the result of the bit pair check", () => {
   }
 });
 
+test("Table 123 distinguishes all 32 positions in a font descriptor", () => {
+  const defined = new Set([1, 2, 3, 4, 6, 7, 17, 18, 19]);
+  for (let bit = 1; bit <= 32; bit++) {
+    const flags = 2 ** (bit - 1);
+    const result = checkReservedFontFlags(flags);
+    assert.equal(
+      result.status,
+      defined.has(bit) ? "pass" : "fail",
+      `bit ${bit}`
+    );
+    if (!defined.has(bit)) {
+      assert.equal(result.detail, `/Flags ${flags} sets reserved bit ${bit}.`);
+    }
+  }
+});
+
+test("reserved bit evidence excludes defined flags and preserves bit 32", () => {
+  assert.equal(checkReservedFontFlags(0x0007006f).status, "pass");
+  assert.deepEqual(checkReservedFontFlags(0x800000b0), {
+    status: "fail",
+    detail: "/Flags 2147483824 sets reserved bits 5, 8, 32.",
+  });
+  assert.equal(
+    checkReservedFontFlags(0xffffffff).detail,
+    "/Flags 4294967295 sets reserved bits 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32."
+  );
+});
+
+test("reserved bits and conflicting symbol flags fail independently", () => {
+  for (const pair of [0, 4, 32, 36]) {
+    assert.equal(checkReservedFontFlags(pair).status, "pass");
+    const flags = pair + 16;
+    assert.equal(checkReservedFontFlags(flags).status, "fail");
+    assert.equal(checkFontFlags(flags).status, checkFontFlags(pair).status);
+  }
+});
+
 test("unavailable and malformed flags stay unknown without coercion", () => {
   for (const flags of [
     undefined,
@@ -59,5 +96,6 @@ test("unavailable and malformed flags stay unknown without coercion", () => {
     0x100000004,
   ]) {
     assert.equal(checkFontFlags(flags).status, "unknown");
+    assert.equal(checkReservedFontFlags(flags).status, "unknown");
   }
 });

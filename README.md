@@ -89,8 +89,16 @@ use an equal or lower supplement. The result is `pass`, `fail` or `unknown`.
 font descriptor (ISO 32000-1:2008, 9.8.2, Table 123). Pass the resolved
 `/Flags` integer. The result has a `status` and an explanatory `detail`.
 Exactly one of bits 3 and 6 must be set. Values 4 and 32 pass, while
-0 and 36 fail. Other bits have no effect on this check. Missing values,
-non-integers and values outside the unsigned 32-bit range return `unknown`.
+0 and 36 fail. Other bits have no effect on this check.
+
+`checkReservedFontFlags(flags)` independently checks the reserved bits in
+the same descriptor. [Table 123](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=291)
+defines positions 1–4, 6, 7 and 17–19. Positions 5, 8–16 and 20–32 must
+be clear. A failure lists every set reserved bit in ascending order,
+starting with position 1 for the least significant bit.
+
+Both functions return `unknown` for missing values, non-integers and
+values outside the unsigned 32-bit range.
 The caller handles font selection and glyph mapping independently.
 
 ## TrueType API v1
