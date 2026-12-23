@@ -81,6 +81,38 @@ An unresolved outer filter leaves the input unavailable. It supplies no
 evidence of zero channels or zero bit depth. In the gray + alpha fixture,
 the two components represent one colour channel and one opacity channel.
 
+### JPEG 2000 reference cases
+
+The viewer's 131 synthetic JPEG 2000 cases include 62 distinct PDFs that
+passed the archived veraPDF 1.30.2 PDF/A-3b profile and failed a local check.
+Regenerating the PDFs reproduced all 131 SHA-256 values. Each rejection
+had a structural or dictionary violation, so the checks remain unchanged.
+The numbers below are the one-based suffixes of the reference filenames.
+
+| Group | Cases | Reason for the local finding |
+| --- | --- | --- |
+| `alpha` | 08–09 | The PDF adapter detects mode 3 or a separate soft mask with nonzero mode. |
+| `alpha` | 11, 18–21, 23, 28 | Missing, incomplete or malformed opacity mapping. |
+| `alpha` | 27, 29, 32 | A box exceeds its parent or the image width disagrees with SIZ. |
+| `codestream` | 07–14, 16–19, 21–23, 30, 32, 53 | Broken end marker, tile boundaries, part sequence or grid coverage. Case 07 affects the separate soft mask. |
+| `codestream` | 24–25, 27–28, 33, 36, 39–49 | Missing, duplicate or invalid header fields, including too few quantization entries for the effective coding style. |
+| `open` | 08–15, 20 | An open tile-part must be last, end at EOC and complete the grid and declared part counts. |
+| `open` | 25–28, 30, 32 | Invalid SOP length or a packet marker forbidden by the effective tile coding style. |
+
+[ISO 32000-1, 7.4.9](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=45)
+requires one opacity channel covering all colours for nonzero `SMaskInData`.
+Several [channel descriptions](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-T.800-201906-S%21%21PDF-E&lang=f&type=items#page=164)
+can describe that one channel. [T.800, Annex A](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-T.800-201906-S%21%21PDF-E&lang=f&type=items#page=27)
+defines the marker rules. The end marker terminates the
+[codestream box payload](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-T.800-201906-S%21%21PDF-E&lang=f&type=items#page=169).
+Another JP2 box can follow it.
+
+Decoding alone cannot settle these differences. For example, OpenJPEG
+2.5.4 returned four red pixels with alpha 128 for `codestream-03`. With
+the last tile removed in `codestream-53`, it returned a transparent black
+pixel in the missing tile's position. Run `node --test test/jpeg2000.test.mjs`
+for independent, paired structural checks using the bundled JP2 samples.
+
 ## CID collections API v1
 
 `predefinedCidSystem(name)` returns the immutable registry, ordering and
