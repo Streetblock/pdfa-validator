@@ -73,4 +73,94 @@ function checkReservedFontFlags(flags) {
   };
 }
 
-export { checkFontFlags, checkReservedFontFlags };
+// ISO 32000-1:2008, D.2. These are exact, case-sensitive glyph names.
+// Neither the Adobe Glyph List nor any single encoding defines this set.
+const ADOBE_LATIN = new Set(
+  `A AE Aacute Acircumflex Adieresis Agrave Aring Atilde B C Ccedilla D E
+Eacute Ecircumflex Edieresis Egrave Eth Euro F G H I Iacute Icircumflex
+Idieresis Igrave J K L Lslash M N Ntilde O OE Oacute Ocircumflex Odieresis
+Ograve Oslash Otilde P Q R S Scaron T Thorn U Uacute Ucircumflex Udieresis
+Ugrave V W X Y Yacute Ydieresis Z Zcaron a aacute acircumflex acute
+adieresis ae agrave ampersand aring asciicircum asciitilde asterisk at
+atilde b backslash bar braceleft braceright bracketleft bracketright breve
+brokenbar bullet c caron ccedilla cedilla cent circumflex colon comma
+copyright currency d dagger daggerdbl degree dieresis divide dollar
+dotaccent dotlessi e eacute ecircumflex edieresis egrave eight ellipsis
+emdash endash equal eth exclam exclamdown f fi five fl florin four
+fraction g germandbls grave greater guillemotleft guillemotright
+guilsinglleft guilsinglright h hungarumlaut hyphen i iacute icircumflex
+idieresis igrave j k l less logicalnot lslash m macron minus mu multiply n
+nine ntilde numbersign o oacute ocircumflex odieresis oe ogonek ograve one
+onehalf onequarter onesuperior ordfeminine ordmasculine oslash otilde p
+paragraph parenleft parenright percent period periodcentered perthousand
+plus plusminus q question questiondown quotedbl quotedblbase quotedblleft
+quotedblright quoteleft quoteright quotesinglbase quotesingle r registered
+ring s scaron section semicolon seven six slash space sterling t thorn
+three threequarters threesuperior tilde trademark two twosuperior u uacute
+ucircumflex udieresis ugrave underscore v w x y yacute ydieresis yen z
+zcaron zero`.split(/\s+/)
+);
+
+function isAdobeLatinName(name) {
+  return ADOBE_LATIN.has(name);
+}
+
+// The caller supplies the complete inventory from one embedded program,
+// including unencoded glyphs, or null if only partial evidence is available.
+function checkFontRepertoire(flags, glyphNames) {
+  if (!isUint32(flags)) {
+    return unavailableFlags();
+  }
+  const pair = flags & (SYMBOLIC | NONSYMBOLIC);
+  if (pair !== SYMBOLIC && pair !== NONSYMBOLIC) {
+    return {
+      status: "unknown",
+      detail: `/Flags ${flags} does not declare a unique character class.`,
+    };
+  }
+  const unknown = {
+    status: "unknown",
+    detail: "The complete embedded glyph repertoire could not be established.",
+  };
+  if (!Array.isArray(glyphNames) || glyphNames.length > 65535) {
+    return unknown;
+  }
+  const seen = new Set();
+  let outside = null;
+  let control = false;
+  for (const name of glyphNames) {
+    if (
+      typeof name !== "string" ||
+      !/^[\x21-\x7e]{1,127}$/.test(name) ||
+      seen.has(name)
+    ) {
+      return unknown;
+    }
+    seen.add(name);
+    if (name === ".null" || name === "nonmarkingreturn") {
+      // Conventional TrueType control slots alone do not prove an extra character.
+      control = true;
+    } else if (name !== ".notdef" && !isAdobeLatinName(name)) {
+      outside ??= name;
+    }
+  }
+  seen.delete(".notdef");
+  if (!seen.size || (control && !outside)) {
+    return unknown;
+  }
+  const symbolic = pair === SYMBOLIC;
+  const evidence = outside
+    ? `/${outside} is outside the Adobe standard Latin names in Annex D.2.`
+    : `All ${seen.size} named glyphs belong to Adobe standard Latin (Annex D.2).`;
+  return {
+    status: symbolic === !!outside ? "pass" : "fail",
+    detail: `/Flags ${flags} declares ${symbolic ? "Symbolic" : "Nonsymbolic"}. ${evidence}`,
+  };
+}
+
+export {
+  checkFontFlags,
+  checkFontRepertoire,
+  checkReservedFontFlags,
+  isAdobeLatinName,
+};

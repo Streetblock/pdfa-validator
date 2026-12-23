@@ -16,7 +16,11 @@
 // Keep this entry point usable in a browser worker and Node without PDF.js.
 export { inspectCalculator } from "./calculator.js";
 export { checkCidSystemInfo, predefinedCidSystem } from "./cid.js";
-export { checkFontFlags, checkReservedFontFlags } from "./font_flags.js";
+export {
+  checkFontFlags,
+  checkFontRepertoire,
+  checkReservedFontFlags,
+} from "./font_flags.js";
 export { inspectJpxCodestream } from "./jpx_codestream.js";
 export { inspectJpxAlpha } from "./jpx.js";
 export {
@@ -26,6 +30,7 @@ export {
   inspectNativeTrueType,
   readSymbolicTrueType,
   readTrueTypeMapping,
+  readTrueTypeRepertoire,
   sfntSignature,
   trueTypeGlyphCount,
 } from "./truetype.js";

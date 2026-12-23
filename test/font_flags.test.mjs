@@ -15,7 +15,66 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkFontFlags, checkReservedFontFlags } from "../index.js";
+import {
+  checkFontFlags,
+  checkFontRepertoire,
+  checkReservedFontFlags,
+} from "../index.js";
+
+test("the entire named repertoire determines the class independently of encoding", () => {
+  const latin = [
+    ".notdef",
+    "A",
+    "space",
+    "Euro",
+    "minus",
+    "fi",
+    "fl",
+    "Lslash",
+    "Zcaron",
+  ];
+  for (const [extra, expected] of [
+    [[], "pass"],
+    [["Omega"], "fail"],
+    [["uni0041"], "fail"],
+    [["A.alt"], "fail"],
+    [["apple"], "fail"],
+    [["PrivateGlyph"], "fail"],
+    [["PI"], "fail"],
+  ]) {
+    const names = Object.freeze([...latin, ...extra]);
+    const finding = checkFontRepertoire(32, names);
+    assert.equal(finding.status, expected);
+    assert.ok(finding.detail.includes(extra.length ? "/" + extra[0] : "All 8"));
+    assert.equal(checkFontRepertoire(48, names).status, expected);
+    assert.equal(
+      checkFontRepertoire(4, names).status,
+      extra.length ? "pass" : "fail"
+    );
+  }
+  assert.equal(checkFontRepertoire(32, ["A"]).status, "pass");
+});
+
+test("missing names and ambiguous declarations never establish a class", () => {
+  for (const flags of [0, 36, null, 4.5, -1, 0x100000020]) {
+    assert.equal(checkFontRepertoire(flags, ["A"]).status, "unknown");
+  }
+  for (const names of [
+    null,
+    [],
+    [".notdef"],
+    "A",
+    ["A", "A"],
+    ["A", null],
+    ["Omega", ""],
+    ["A", ".null", "nonmarkingreturn"],
+    ["A\n"],
+    ["A".repeat(128)],
+    Array(65536),
+  ]) {
+    assert.equal(checkFontRepertoire(32, names).status, "unknown");
+  }
+});
 
 test("font descriptors require exactly one of Symbolic and Nonsymbolic", () => {
   for (const [flags, status, evidence] of [

@@ -101,6 +101,15 @@ Both functions return `unknown` for missing values, non-integers and
 values outside the unsigned 32-bit range.
 The caller handles font selection and glyph mapping independently.
 
+`checkFontRepertoire(flags, glyphNames)` compares the declared class with
+the complete array of names from one embedded font, including unused and
+unencoded glyphs. [Section 9.8.2](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=292)
+requires the exact [Annex D.2](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=661)
+names for Nonsymbolic. The missing-glyph placeholder `.notdef` is excluded.
+Pass `null` for incomplete inventories. Missing names, duplicate names,
+empty inventories and conflicting flags leave this check open. Conventional
+control slots (`.null` and `nonmarkingreturn`) alone cannot prove Symbolic.
+
 ## TrueType API v1
 
 Pass the original, decoded font program as a `Uint8Array`. Keep its bytes
@@ -108,6 +117,11 @@ unchanged while using a reader. Readers work on the supplied view and do
 not repair the font.
 
 - `sfntSignature(bytes)` checks the TrueType signature only.
+- `readTrueTypeRepertoire(bytes, { standardGlyphNames, glyphsUnicode })`
+  reads a complete original `post` 1.0 or 2.0 name inventory. Supply the
+  Macintosh standard ordering and the glyph-name-to-Unicode dictionary
+  to cross-check Unicode mappings. Missing or ambiguous evidence yields
+  `null`. Do not substitute names from a PDF encoding or ToUnicode.
 - `trueTypeGlyphCount(bytes)` checks the glyph count and the offsets in
   `loca` against `glyf`. An empty outline is allowed. It returns the count
   or `null` if it cannot be verified.

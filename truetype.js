@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+import { isAdobeLatinName } from "./font_flags.js";
+
 const MAX_SFNT_TABLES = 256;
 const MAX_CMAP_RECORDS = 256;
 const WINDOWS_SYMBOL_PAGES = new Set([0x00, 0xf0, 0xf1, 0xf2]);
@@ -366,6 +368,151 @@ function readOriginalTrueType(bytes) {
   return { tables, count };
 }
 
+// Check every supported Unicode record, even if the PDF encoding never
+// selects it. A symbol-page prefix or a Mac byte is not a Unicode value.
+function repertoireCmapsAgree(cmap, names, glyphsUnicode) {
+  const directory = readCmapDirectory(cmap);
+  if (!directory || directory.mac === null || directory.symbol === null) {
+    return false;
+  }
+  const records = new Map();
+  const encodings = new Set();
+  let unicodeCount = 0;
+  for (let at = 4; at < directory.directoryEnd; at += 8) {
+    const platform = cmap.getUint16(at);
+    const encoding = cmap.getUint16(at + 2);
+    const offset = cmap.getUint32(at + 4);
+    const key = platform * 65536 + encoding;
+    if (encodings.has(key)) {
+      return false;
+    }
+    encodings.add(key);
+    let kind;
+    if (platform === 1 && encoding === 0) {
+      kind = "mac";
+    } else if (platform === 3 && encoding === 0) {
+      kind = "symbol";
+    } else if (
+      (platform === 0 && encoding <= 3) ||
+      (platform === 3 && encoding === 1)
+    ) {
+      if (
+        platform === 3 &&
+        (offset + 2 > cmap.byteLength || cmap.getUint16(offset) !== 4)
+      ) {
+        return false;
+      }
+      kind = "windows";
+      if (!glyphsUnicode || typeof glyphsUnicode !== "object") {
+        return false;
+      }
+      if (!records.has(offset) && ++unicodeCount > 2) {
+        return false;
+      }
+    } else {
+      return false;
+    }
+    if (records.has(offset) && records.get(offset) !== kind) {
+      return false;
+    }
+    records.set(offset, kind);
+  }
+  let previousEnd = directory.directoryEnd;
+  for (const [offset, kind] of [...records].sort(([a], [b]) => a - b)) {
+    if (offset < previousEnd) {
+      return false;
+    }
+    const lookup = readCmapSubtable(cmap, offset, kind);
+    if (!lookup) {
+      return false;
+    }
+    const length = cmap.getUint16(offset + 2);
+    previousEnd = offset + length;
+    // A small format 4 table can span the entire BMP. Inspect only its
+    // declared ranges and bound the work relative to the original bytes.
+    let remaining = 256 + 2 * length;
+    function agrees(start, end) {
+      remaining -= end - start + 1;
+      if (remaining < 0) {
+        return false;
+      }
+      for (let code = start; code <= end; code++) {
+        const gid = lookup(code);
+        if (!gid) {
+          continue;
+        }
+        if (gid >= names.length) {
+          return false;
+        }
+        if (kind !== "windows") {
+          continue;
+        }
+        if (code === 0xffff || (code >= 0xd800 && code <= 0xdfff)) {
+          return false;
+        }
+        const name = names[gid];
+        if (
+          Object.hasOwn(glyphsUnicode, name)
+            ? glyphsUnicode[name] !== code
+            : isAdobeLatinName(name)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    }
+    const format = cmap.getUint16(offset);
+    if (format === 0 || format === 6 || kind === "symbol") {
+      if (!agrees(0, 255)) {
+        return false;
+      }
+    } else if (format === 4) {
+      // Segment extents and bounds were validated by readFormat4.
+      const count = cmap.getUint16(offset + 6) / 2;
+      for (let i = 0; i < count; i++) {
+        const start = cmap.getUint16(offset + 16 + 2 * (count + i));
+        const end = cmap.getUint16(offset + 14 + 2 * i);
+        if (!agrees(start, end)) {
+          return false;
+        }
+      }
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+// post 1.0/2.0 names are indexed by GID, including unencoded glyphs.
+// The lookup reader can tolerate a duplicate elsewhere in the table, but
+// a repertoire needs an unambiguous name for every original glyph.
+function readTrueTypeRepertoire(
+  bytes,
+  { standardGlyphNames, glyphsUnicode } = {}
+) {
+  const source = readOriginalTrueType(bytes);
+  if (!source) {
+    return null;
+  }
+  const { tables, count } = source;
+  const glyphs = readPostGlyphs(tables.get("post"), count, standardGlyphNames);
+  if (glyphs?.size !== count || glyphs.get(".notdef") !== 0) {
+    return null;
+  }
+  const names = [];
+  for (const [name, gid] of glyphs) {
+    if (gid !== names.length || !/^[\w.]{1,63}$/.test(name)) {
+      return null;
+    }
+    names.push(name);
+  }
+  const cmap = tables.get("cmap");
+  if (!repertoireCmapsAgree(cmap, names, glyphsUnicode)) {
+    return null;
+  }
+  return names;
+}
+
 // An unreadable directory cannot prove that the required native mapping
 // is absent. Inspect distinct ranges once, allowing shared Unicode tables.
 function verifiedOtherCmaps(cmap, directoryEnd) {
@@ -601,6 +748,7 @@ export {
   inspectNativeTrueType,
   readSymbolicTrueType,
   readTrueTypeMapping,
+  readTrueTypeRepertoire,
   sfntSignature,
   trueTypeGlyphCount,
 };

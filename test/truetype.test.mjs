@@ -20,6 +20,7 @@ import {
   inspectNativeTrueType,
   readSymbolicTrueType,
   readTrueTypeMapping,
+  readTrueTypeRepertoire,
   sfntSignature,
   trueTypeGlyphCount,
 } from "../index.js";
@@ -437,4 +438,138 @@ test("ambiguous or damaged post names remain distinct from absent names", () => 
   assert.equal(truncated.glyphIndex(65), 1);
   const noNames = withPost([...words(3, 0), ...zeros(28)]);
   assert.equal(noNames.postGlyphIndex("g36"), 0);
+});
+
+const repertoireOptions = {
+  standardGlyphNames: standardGlyphNames
+    .with(0, ".notdef")
+    .with(36, "A")
+    .with(3, "space"),
+  glyphsUnicode: { A: 65, space: 32, Alpha: 0x391 },
+};
+const post2 = [...words(2, 0), ...zeros(28), ...words(3, 0, 36, 3)];
+const latinNames = [".notdef", "A", "space"];
+function repertoire(data, post = post2) {
+  return readTrueTypeRepertoire(sfnt({ cmap: data, post }), repertoireOptions);
+}
+
+test("post inventory includes unencoded original glyphs in GID order", () => {
+  const font = sfnt({
+    post: [...words(1, 0), ...zeros(28)],
+    maxp: words(1, 0, 258),
+    loca: zeros(259 * 2),
+    cmap: cmap(windows),
+  });
+  const names = readTrueTypeRepertoire(font, repertoireOptions);
+  assert.deepEqual(names, repertoireOptions.standardGlyphNames);
+  assert.notEqual(names, repertoireOptions.standardGlyphNames);
+  assert.deepEqual(repertoire(cmap(windows)), latinNames);
+  for (const name of ["Alpha", "Private.alt_2"]) {
+    const post = [
+      ...post2.slice(0, -2),
+      ...words(258),
+      name.length,
+      ...ascii(name),
+    ];
+    assert.deepEqual(repertoire(cmap(windows), post), [".notdef", "A", name]);
+  }
+});
+
+test("only complete, unique post names with GID 0 .notdef prove a repertoire", () => {
+  const header = post2.slice(0, 34);
+  for (const post of [
+    [...words(3, 0), ...zeros(28)],
+    [...header, ...words(36, 0, 3)],
+    [...header, ...words(0, 0, 3)],
+    [...header, ...words(0, 36, 36)],
+    [...header, ...words(0, 36, 258), 1, ...ascii("A")],
+    [...header, ...words(0, 36, 258), 2, ...ascii("A")],
+    [...header, ...words(0, 36, 258), 2, ...ascii("/A")],
+    post2.slice(0, -1),
+  ]) {
+    assert.equal(repertoire(cmap(windows), post), null);
+  }
+  assert.equal(
+    readTrueTypeRepertoire(sfnt({ cmap: cmap(windows) }), repertoireOptions),
+    null
+  );
+  assert.equal(
+    readTrueTypeRepertoire(sfnt({ post: post2 }), repertoireOptions),
+    null
+  );
+  const bytes = sfnt({ cmap: cmap(windows), post: post2 });
+  assert.equal(readTrueTypeRepertoire(bytes), null);
+  for (const glyphsUnicode of [undefined, null, {}, { space: 32 }]) {
+    assert.equal(
+      readTrueTypeRepertoire(bytes, { ...repertoireOptions, glyphsUnicode }),
+      null
+    );
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    assert.equal(
+      readTrueTypeRepertoire(bytes.subarray(0, i), repertoireOptions),
+      null
+    );
+  }
+});
+
+test("Unicode cmaps must agree with known post names even outside PDF text", () => {
+  const shared = cmap([0, 3, windows[2]], windows);
+  shared.copyWithin(16, 8, 12);
+  const table = [...words(0, 262, 0), ...zeros(256)];
+  table[6 + 65] = 1;
+  assert.deepEqual(repertoire(shared), latinNames);
+  assert.deepEqual(repertoire(cmap([0, 0, table])), latinNames);
+  assert.deepEqual(repertoire(cmap([0, 3, windows[2]], windows)), latinNames);
+  const alias = [0, 3, format4(0x391, 1)];
+  const other = [3, 1, format4(66, 2)];
+  table[6 + 66] = 2;
+  for (const data of [
+    cmap([0, 0, table]),
+    cmap(windows, alias),
+    cmap(alias, windows),
+    cmap(other),
+    cmap([3, 1, format4(65, 3)]),
+    cmap([3, 1, table]),
+    cmap([3, 10, words(12, 0, 0, 16, 0, 0, 0, 0)]),
+    cmap(windows, windows),
+    cmap(windows, windows, windows),
+    cmap([0, 0, windows[2]], [0, 3, windows[2]], windows),
+    cmap(windows).slice(0, -1),
+  ]) {
+    assert.equal(repertoire(data), null);
+  }
+});
+
+test("Macintosh and Symbol bytes check glyph bounds without inferring Unicode", () => {
+  const symbol = [3, 0, format4(0xf042, 1)];
+  assert.deepEqual(repertoire(cmap(mac, symbol)), latinNames);
+  assert.deepEqual(repertoire(cmap(mac, symbol, windows)), latinNames);
+  for (const data of [
+    cmap(mac, mac),
+    cmap([3, 0, format4(0xf041, 3)]),
+    cmap([1, 0, words(6, 12, 0, 71, 1, 4)]),
+    cmap(symbol).slice(0, -1),
+  ]) {
+    assert.equal(repertoire(data), null);
+  }
+});
+
+test("overlap, unsupported records and excessive format 4 ranges stay open", () => {
+  const overlap = cmap(windows, [0, 3, windows[2]]);
+  overlap.splice(16, 4, ...words(0, 24));
+  const large = format4(65, 1);
+  large.splice(14, 2, ...words(0xfffe));
+  const conflict = cmap([3, 0, format4(0xf041, 1)], windows);
+  conflict.copyWithin(16, 8, 12);
+  for (const data of [
+    overlap,
+    conflict,
+    cmap([3, 1, large]),
+    cmap([0, 5, windows[2]]),
+    cmap([0, 3, format4(0xd800, 1)]),
+    cmap([3, 1, format4(0xdfff, 1)]),
+  ]) {
+    assert.equal(repertoire(data), null);
+  }
 });
