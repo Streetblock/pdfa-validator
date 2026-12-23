@@ -17,11 +17,14 @@ import { inspectJpxAlpha, inspectJpxCodestream } from "../index.js";
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import {
+  flateOpenRgbaBase64,
+  flateRgbaBase64,
   grayAlphaBase64,
   premultipliedBase64,
   rgbaBase64,
 } from "./jp2-fixture.mjs";
 import { test } from "node:test";
+import { inflateSync } from "node:zlib";
 
 const image = Buffer.from(grayAlphaBase64, "base64");
 const sot = image.indexOf(Buffer.of(0xff, 0x90));
@@ -141,6 +144,23 @@ test("the second channel definition determines the opacity type", () => {
   assert.equal(inspectJpxCodestream(bytes).status, "pass");
 });
 
+test("gray plus opacity has only one colour association", () => {
+  const bytes = Buffer.from(image);
+  const association = bytes.indexOf("cdef") + 4 + 2 + 6 + 4;
+  for (const [value, status, transparent] of [
+    [0, "pass", true], // Whole image.
+    [1, "pass", true], // The sole grey colour.
+    [2, "fail", null], // Two components do not imply two colours.
+    [65535, "unknown", null],
+  ]) {
+    bytes.writeUInt16BE(value, association);
+    const alpha = inspectJpxAlpha(bytes, 1);
+    assert.equal(alpha.status, status, alpha.detail);
+    assert.equal(alpha.transparent, transparent);
+    assert.equal(inspectJpxCodestream(bytes).status, "pass");
+  }
+});
+
 function checkWrapper(bytes, status, reason) {
   const alpha = inspectJpxAlpha(bytes, 1);
   assert.equal(alpha.status, status, alpha.detail);
@@ -149,6 +169,38 @@ function checkWrapper(bytes, status, reason) {
   assert.deepEqual(inspectJpxCodestream(bytes), {
     status,
     detail: alpha.detail,
+  });
+}
+
+test("missing filter output stays unknown while an empty JP2 fails", () => {
+  for (const missing of [undefined, null]) {
+    checkWrapper(missing, "unknown", /unavailable/);
+  }
+  checkWrapper(new Uint8Array(), "fail", /missing/);
+});
+
+for (const [sample, open] of [
+  [flateRgbaBase64, false],
+  [flateOpenRgbaBase64, true],
+]) {
+  const part = open ? "an open" : "a bounded";
+  test(`FlateDecode yields the direct RGBA fixture with ${part} tile-part`, () => {
+    const bytes = inflateSync(Buffer.from(sample, "base64"));
+    const direct = Buffer.from(rgbaBase64, "base64");
+    if (open) {
+      direct.writeUInt32BE(0, direct.indexOf(Buffer.of(0xff, 0x90)) + 6);
+    }
+    assert.deepEqual(bytes, direct);
+    const alpha = inspectJpxAlpha(bytes, 1);
+    assert.equal(alpha.status, "pass", alpha.detail);
+    assert.equal(alpha.transparent, true);
+    const stream = inspectJpxCodestream(bytes);
+    assert.equal(stream.status, "pass", stream.detail);
+    assert.equal(stream.counts.openEndedTileParts, Number(open));
+
+    // The first SIZ component must agree with the 8-bit image header.
+    bytes[bytes.indexOf("jp2c") + 4 + 42] = 8; // Nine bits.
+    checkWrapper(bytes, "fail", /sample descriptors disagree/);
   });
 }
 

@@ -431,7 +431,10 @@ class Jp2HeaderInspection {
 }
 
 function headerInspection(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length > 4 * 1024 * 1024) {
+  if (!(bytes instanceof Uint8Array)) {
+    unknown("The original JPEG 2000 input is unavailable as a byte array.");
+  }
+  if (bytes.length > 4 * 1024 * 1024) {
     unknown("The original JPEG 2000 bytes exceed the supported input limit.");
   }
   // ISO 32000-1, 7.4.9 requires a complete file at the JPXDecode boundary.

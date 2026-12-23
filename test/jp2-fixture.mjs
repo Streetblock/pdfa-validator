@@ -39,4 +39,24 @@ const premultipliedBase64 =
   "ZWQgYnkgT3BlbkpQRUcgdmVyc2lvbiAyLjUuNP+QAAoAAAAAABgAAf+TgN+ACAffgAgH" +
   "gP/Z";
 
-export { grayAlphaBase64, premultipliedBase64, rgbaBase64 };
+// Object 17 before FlateDecode in the viewer's alpha-02 / codestream-02
+// (identical PDFs) and open-02 reference cases. Only the last Psot differs
+// between the two JP2 inputs after FlateDecode.
+const flateRgbaBase64 =
+  "eJxtjDFrwkAcxX9nDiLBUgdxcTkEV4fD7oEihS6xzi5tcmKC6JGGQrZsrkKhn8Tv0bmT" +
+  "H+WKZ3AS3uP9H+/HH+gVC6UeokMEDNZVbQurFUCbSWH1Bhjmm6wEhLcMwwvDY7rflsKf" +
+  "fWCcZmaN9F14tEMHCAi4Uj+F1alL3Bu6pWgX7nQZCnGTW9K7rlIi3AoZxy5jgnguzXtl" +
+  "MvVRq8Sa3eti/qK+TPmZ73dKT5+mM3ck8g9HCPf9e5Kcm254ceP+/gHktiuh";
+const flateOpenRgbaBase64 =
+  "eJxtjcEKAVEYhb/LrdFELGR9U7YWN/ZKUjaDtQ0zV0ziNqTs7GyV8iTew9rKo1wZw0qd" +
+  "0/lP56sfKMZDpUr+yQeq893BxlYrgCyD2OoFUFsuogQQqaXnvRnK4WaViPSsAPUwMnNk" +
+  "2kWK5sgBefJ8qGtsdegCN0JnFNnCny49IX5yY4qfVUqEmyA7HRfRQHQTM92ZSM0OKrBm" +
+  "PRj2+mpvku1ys1a62W623Bn/+8Bd7jfJ81jw3j66xwvimiuG";
+
+export {
+  flateOpenRgbaBase64,
+  flateRgbaBase64,
+  grayAlphaBase64,
+  premultipliedBase64,
+  rgbaBase64,
+};

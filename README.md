@@ -77,9 +77,10 @@ const stream = inspectJpxCodestream(jp2Bytes);
 
 Neither check decodes image packets or verifies rendered pixels. The caller
 handles PDF filters, document-wide limits, object reuse, rule IDs and locations.
-An unresolved outer filter leaves the input unavailable. It supplies no
-evidence of zero channels or zero bit depth. In the gray + alpha fixture,
-the two components represent one colour channel and one opacity channel.
+If an outer filter cannot be resolved, leave the input unavailable. For
+`null` or `undefined` input, both checks return `unknown`. An empty
+`Uint8Array` fails the required wrapper check. Only a supplied byte view
+larger than 4 MiB triggers the input size limit.
 
 ### JPEG 2000 reference cases
 
@@ -112,6 +113,33 @@ Decoding alone cannot settle these differences. For example, OpenJPEG
 the last tile removed in `codestream-53`, it returned a transparent black
 pixel in the missing tile's position. Run `node --test test/jpeg2000.test.mjs`
 for independent, paired structural checks using the bundled JP2 samples.
+
+#### Five cases rejected by veraPDF 1.30.2 and left open by the viewer
+
+These are four distinct PDFs. The archived reports cite
+[6.2.8.3-1 and 6.2.8.3-5](https://github.com/veraPDF/veraPDF-validation-profiles/blob/v1.30.2/PDF_A/PDFA-3B.xml#L620-L675).
+
+| Case | Evidence at the input to `JPXDecode` |
+| --- | --- |
+| `alpha-02`, `codestream-02` | Identical PDFs. FlateDecode restores the 261 bytes of `alpha-01` and `codestream-01`. |
+| `open-02` | FlateDecode restores `open-01`, with `Psot = 0` in the last tile-part. |
+| `alpha-39` | Decoding 522 hex digits followed by `>` restores `alpha-01`. The current worker skips both library calls for this filter chain. |
+| `alpha-04` | The two components are 8-bit grey and opacity. The `cdef` entries are `(0,0,1)` and `(1,1,0)`, so there is one colour channel. |
+
+The four filtered cases all have three 8-bit colour channels and one
+opacity channel. Version 1.30.2 [calls `getData()`](https://github.com/veraPDF/veraPDF-parser/blob/v1.30.2/src/main/java/org/verapdf/pd/images/PDXImage.java#L66-L72)
+to read the [raw PDF stream](https://github.com/veraPDF/veraPDF-parser/blob/v1.30.2/src/main/java/org/verapdf/cos/COSObject.java#L350-L355).
+The outer encoding hides the JP2 signature, leaving the
+[channel count and bit depth at zero](https://github.com/veraPDF/veraPDF-parser/blob/v1.30.2/src/main/java/org/verapdf/external/JPEG2000.java#L41-L103).
+For grey plus opacity it takes the
+[component count from `ihdr`](https://github.com/veraPDF/veraPDF-parser/blob/v1.30.2/src/main/java/org/verapdf/external/JPEG2000.java#L140-L159)
+as the colour count. Neither result establishes a violation in these samples.
+
+To support `alpha-39`, the PDF adapter can supply the decoded JP2 view to
+both existing checks after verifying the filter chain, parameters, hex
+syntax, end marker and byte budget. With that input both checks pass.
+Changing only the first SIZ precision from 8 to 9 bits makes both fail.
+Restricting opacity to red alone fails only the alpha check.
 
 ## CID collections API v1
 
