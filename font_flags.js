@@ -148,12 +148,17 @@ function checkFontRepertoire(flags, glyphNames) {
   if (!seen.size || (control && !outside)) {
     return unknown;
   }
-  const symbolic = pair === SYMBOLIC;
   const evidence = outside
     ? `/${outside} is outside the Adobe standard Latin names in Annex D.2.`
     : `All ${seen.size} named glyphs belong to Adobe standard Latin (Annex D.2).`;
+  return repertoireVerdict(flags, !!outside, evidence);
+}
+
+// Both inventory paths have already established an unambiguous flag pair.
+function repertoireVerdict(flags, outside, evidence) {
+  const symbolic = !!(flags & SYMBOLIC);
   return {
-    status: symbolic === !!outside ? "pass" : "fail",
+    status: symbolic === outside ? "pass" : "fail",
     detail: `/Flags ${flags} declares ${symbolic ? "Symbolic" : "Nonsymbolic"}. ${evidence}`,
   };
 }
@@ -163,4 +168,5 @@ export {
   checkFontRepertoire,
   checkReservedFontFlags,
   isAdobeLatinName,
+  repertoireVerdict,
 };

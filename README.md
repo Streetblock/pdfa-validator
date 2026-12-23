@@ -110,6 +110,35 @@ Pass `null` for incomplete inventories. Missing names, duplicate names,
 empty inventories and conflicting flags leave this check open. Conventional
 control slots (`.null` and `nonmarkingreturn`) alone cannot prove Symbolic.
 
+`supportsCidRepertoire(system)` lets a caller skip decoding streams for
+unsupported collections or unavailable supplements.
+`checkCidTrueTypeRepertoire({ flags, system, bytes, cidToGid, cidSet })`
+checks embedded CIDFontType2 programs without relying on glyph names.
+Supply the descendant's `{ registry, ordering, supplement }`, the original
+sfnt bytes, the explicit `"Identity"` mapping or decoded big-endian map
+bytes, and the optional CIDSet bytes (omit only if absent). All byte
+inputs use `Uint8Array`. A document adapter must keep an unreadable
+mapping or set distinct from an absent optional entry.
+
+Under [9.7.4.2](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=278)
+and [9.8.2–3](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=292)
+one embedded ideograph outside D.2 proves Symbolic and disproves
+Nonsymbolic. The result names the collection, CID and GID. The lookup
+uses Adobe's tables of [Japan1 kanji](https://github.com/adobe-type-tools/Adobe-Japan1#kanji-glyphs),
+[GB1 hanzi](https://github.com/adobe-type-tools/Adobe-GB1#hanzi-glyphs),
+[CNS1 hanzi](https://github.com/adobe-type-tools/Adobe-CNS1#hanzi-glyphs)
+and [Korea1 hanja](https://ccjktype.fonts.adobe.com/2012/01/afdko-features-tips-tricks-part-2.html).
+It includes unused CIDs and respects the first applicable supplement.
+The witness must have a unique nonzero GID, a structurally readable
+[simple outline](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf)
+and, when supplied, a matching CIDSet bit. This checks mapping and
+outline data without trying to recognize the drawing.
+
+Absent a witness, the result stays `unknown`. This includes Adobe-Identity,
+composite outlines alone and subsets with only Latin CIDs. Neither
+ToUnicode nor a native TrueType cmap supplies the missing standard names.
+Identity-H/V selects CIDs independently of the descendant's collection.
+
 ## TrueType API v1
 
 Pass the original, decoded font program as a `Uint8Array`. Keep its bytes

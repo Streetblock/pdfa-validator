@@ -14,6 +14,7 @@
  */
 
 import {
+  checkCidTrueTypeRepertoire,
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
@@ -30,6 +31,156 @@ import { test } from "node:test";
 const words = (...values) => values.flatMap(n => [(n >>> 8) & 255, n & 255]);
 const zeros = n => new Uint8Array(n);
 const ascii = name => new TextEncoder().encode(name);
+
+// GID 1 consists of a single triangular contour. GID 2 is empty.
+const triangle = [
+  ...words(1, 0, 0, 10, 10, 2, 0),
+  0x31,
+  0x33,
+  0x27,
+  10,
+  10,
+  10,
+];
+function cidProgram(outline = triangle) {
+  const end = 5 + outline.length / 2;
+  return sfnt({
+    loca: words(0, 5, end, end),
+    glyf: [...zeros(10), ...outline],
+  });
+}
+
+function cidMap(cid, gid = 1) {
+  const data = zeros(2 * (cid + 1) + 2).subarray(1, -1);
+  data.set(words(gid), cid * 2);
+  return data;
+}
+
+function checkCid(cid, overrides = {}) {
+  return checkCidTrueTypeRepertoire({
+    system: { registry: "Adobe", ordering: "Japan1", supplement: 0 },
+    flags: 4,
+    cidToGid: cidMap(cid),
+    bytes: cidProgram(),
+    ...overrides,
+  });
+}
+
+test("CID ideographs prove Symbolic in the declared collection and supplement", () => {
+  for (const [ordering, minimum, first, last] of [
+    ["Japan1", 0, 1125, 7477],
+    ["Japan1", 1, 8284, 8285],
+    ["Japan1", 6, 21071, 23057],
+    ["GB1", 0, 940, 7702],
+    ["GB1", 6, 30284, 30571],
+    ["CNS1", 0, 595, 13645],
+    ["CNS1", 7, 19156, 19178],
+    ["Korea1", 0, 3436, 8055],
+  ]) {
+    const system = { registry: "Adobe", ordering, supplement: minimum };
+    for (const cid of [first, last]) {
+      const { status, detail } = checkCid(cid, { system, flags: 68 });
+      assert.equal(status, "pass", detail);
+      assert.ok(
+        detail.includes(
+          `Adobe-${ordering}-${minimum} CID ${cid} maps to embedded GID 1`
+        )
+      );
+      assert.equal(checkCid(cid, { system, flags: 32 }).status, "fail");
+      if (minimum) {
+        assert.equal(
+          checkCid(cid, { system: { ...system, supplement: minimum - 1 } })
+            .status,
+          "unknown"
+        );
+      }
+    }
+    assert.equal(checkCid(last + 1, { system }).status, "unknown");
+  }
+});
+
+test("CID identity needs a known descendant and an actual nonempty glyph", () => {
+  const cid = 1125;
+  const head = zeros(54);
+  head[51] = 1;
+  const loca = zeros(4 * (cid + 2));
+  loca.set(words(0, triangle.length), 4 * (cid + 1));
+  const bytes = sfnt({
+    head,
+    loca,
+    maxp: words(1, 0, cid + 1),
+    glyf: triangle,
+  });
+  const input = { bytes, cidToGid: "Identity" };
+  assert.equal(checkCid(cid, input).status, "pass");
+  assert.equal(
+    checkCid(cid, { ...input, cidToGid: undefined }).status,
+    "unknown"
+  );
+  const cidSet = zeros(1 + (cid >> 3));
+  cidSet[0] = 0x80;
+  cidSet[cid >> 3] = 0x02;
+  assert.equal(checkCid(cid, { ...input, cidSet }).status, "unknown");
+  cidSet[cid >> 3] = 0x04;
+  assert.equal(checkCid(cid, { ...input, cidSet }).status, "pass");
+  assert.equal(
+    checkCid(cid, { cidToGid: cidMap(cid, cid), bytes }).status,
+    "pass"
+  );
+});
+
+test("ambiguous, malformed and incomplete CID evidence cannot decide either class", () => {
+  for (const cid of [0, 34, 1124, 7478, 8284, 65535]) {
+    assert.equal(checkCid(cid).status, "unknown");
+  }
+  const system = { registry: "Adobe", ordering: "Japan1", supplement: 0 };
+  const alias = cidMap(1125);
+  alias[69] = 1;
+  const notdef = cidMap(1125);
+  notdef[1] = 1;
+  const odd = cidMap(1126).subarray(0, -1);
+  odd[2251] = 1;
+  for (const overrides of [
+    ...[0, 36, -1, null].map(flags => ({ flags })),
+    ...[
+      null,
+      undefined,
+      { ...system, registry: "Other" },
+      { ...system, ordering: "Identity" },
+      { ...system, supplement: -1 },
+      { ...system, supplement: 0.1 },
+    ].map(s => ({ system: s })),
+    ...[
+      null,
+      "Other",
+      odd,
+      alias,
+      notdef,
+      cidMap(1125, 0),
+      cidMap(1125, 2),
+      cidMap(1125, 3),
+      cidMap(65536),
+    ].map(cidToGid => ({ cidToGid })),
+    ...[zeros(0), zeros(8193), [1], Uint8Array.of(128)].map(cidSet => ({
+      cidSet,
+    })),
+    { bytes: null },
+    { bytes: cidProgram().subarray(0, -1) },
+    ...[
+      zeros(10),
+      words(-1, 0, 0, 12, 12),
+      [...words(1, 0, 0, 10, 10, 0, 0), 0x31, 0],
+      [...words(1, 0, 0, 0, 10), ...triangle.slice(10)],
+      [...triangle.slice(0, 14), 0x39, 2],
+      triangle.slice(0, -2),
+      [...triangle.slice(0, 14), 0x39, 3],
+      [...triangle.slice(0, 14), 0x31, 0x39],
+      [...triangle.slice(0, 12), 0, 50, ...triangle.slice(14)],
+    ].map(glyph => ({ bytes: cidProgram(glyph) })),
+  ]) {
+    assert.equal(checkCid(1125, overrides).status, "unknown");
+  }
+});
 
 // Only the fields consumed by the parser are populated. GID 2 is empty.
 function sfnt(overrides = {}) {

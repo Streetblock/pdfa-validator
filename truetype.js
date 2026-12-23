@@ -368,6 +368,77 @@ function readOriginalTrueType(bytes) {
   return { tables, count };
 }
 
+// A non-empty loca slot alone is insufficient: it can contain just a header,
+// instructions or a broken outline. Check the simple glyph data through the
+// last coordinate. Composite references require separate validation.
+function hasSimpleOutline(glyf, start, end) {
+  if (end - start < 14) {
+    return false;
+  }
+  const contours = glyf.getInt16(start);
+  let pos = start + 10;
+  if (
+    contours <= 0 ||
+    pos + 2 * contours + 2 > end ||
+    glyf.getInt16(start + 2) >= glyf.getInt16(start + 6) ||
+    glyf.getInt16(start + 4) >= glyf.getInt16(start + 8)
+  ) {
+    return false;
+  }
+  let points = 0,
+    hasContour = false;
+  for (let i = 0; i < contours; i++, pos += 2) {
+    const last = glyf.getUint16(pos);
+    if (last < points) {
+      return false;
+    }
+    hasContour ||= last + 1 - points >= 3;
+    points = last + 1;
+  }
+  pos += 2 + glyf.getUint16(pos);
+  let coordinates = 0;
+  while (points > 0) {
+    if (pos >= end) {
+      return false;
+    }
+    const flag = glyf.getUint8(pos++);
+    if (flag & 0x80 || (flag & 8 && pos >= end)) {
+      return false;
+    }
+    const run = flag & 8 ? 1 + glyf.getUint8(pos++) : 1;
+    const x = flag & 2 ? 1 : flag & 16 ? 0 : 2;
+    const y = flag & 4 ? 1 : flag & 32 ? 0 : 2;
+    coordinates += run * (x + y);
+    points -= run;
+  }
+  return (
+    hasContour && points === 0 && coordinates > 0 && pos + coordinates <= end
+  );
+}
+
+function readCidOutlines(bytes) {
+  const font = readOriginalTrueType(bytes);
+  if (!font) {
+    return null;
+  }
+  const { tables, count } = font;
+  const loca = tables.get("loca"),
+    glyf = tables.get("glyf");
+  const short = tables.get("head").getInt16(50) === 0;
+  const offset = gid =>
+    short ? 2 * loca.getUint16(2 * gid) : loca.getUint32(4 * gid);
+  return {
+    count,
+    hasOutline(gid) {
+      return (
+        gid > 0 &&
+        gid < count &&
+        hasSimpleOutline(glyf, offset(gid), offset(gid + 1))
+      );
+    },
+  };
+}
+
 // Check every supported Unicode record, even if the PDF encoding never
 // selects it. A symbol-page prefix or a Mac byte is not a Unicode value.
 function repertoireCmapsAgree(cmap, names, glyphsUnicode) {
@@ -746,6 +817,7 @@ export {
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
   inspectNativeTrueType,
+  readCidOutlines,
   readSymbolicTrueType,
   readTrueTypeMapping,
   readTrueTypeRepertoire,

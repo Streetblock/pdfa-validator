@@ -15,7 +15,12 @@
 
 // Keep this entry point usable in a browser worker and Node without PDF.js.
 export { inspectCalculator } from "./calculator.js";
-export { checkCidSystemInfo, predefinedCidSystem } from "./cid.js";
+export {
+  checkCidSystemInfo,
+  checkCidTrueTypeRepertoire,
+  predefinedCidSystem,
+  supportsCidRepertoire,
+} from "./cid.js";
 export {
   checkFontFlags,
   checkFontRepertoire,
