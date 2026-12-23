@@ -83,6 +83,16 @@ Identity-V exceptions and resolves PDF objects. Pass `null` for a missing
 dictionary and `undefined` for an unreadable one. A matching CIDFont may
 use an equal or lower supplement. The result is `pass`, `fail` or `unknown`.
 
+## Font descriptor flags API v1
+
+`checkFontFlags(flags)` checks the Symbolic and Nonsymbolic bits in any
+font descriptor (ISO 32000-1:2008, 9.8.2, Table 123). Pass the resolved
+`/Flags` integer. The result has a `status` and an explanatory `detail`.
+Exactly one of bits 3 and 6 must be set. Values 4 and 32 pass, while
+0 and 36 fail. Other bits have no effect on this check. Missing values,
+non-integers and values outside the unsigned 32-bit range return `unknown`.
+The caller handles font selection and glyph mapping independently.
+
 ## TrueType API v1
 
 Pass the original, decoded font program as a `Uint8Array`. Keep its bytes
