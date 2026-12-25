@@ -28,6 +28,7 @@ export {
 } from "./font_flags.js";
 export { inspectJpxCodestream } from "./jpx_codestream.js";
 export { inspectJpxAlpha } from "./jpx.js";
+export { checkJpxPdfA } from "./jpx_pdfa.js";
 export {
   checkNonSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeCmap,

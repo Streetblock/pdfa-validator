@@ -168,7 +168,7 @@ class Jp2HeaderInspection {
     return count;
   }
 
-  image(header, children, codestream) {
+  componentInfo(header, children, codestream) {
     const info = this.one(children, "ihdr");
     if (children[0] !== info) {
       fail("The image header must be the first box inside jp2h.");
@@ -185,22 +185,6 @@ class Jp2HeaderInspection {
     }
     if (count > 64) {
       unknown("The JPEG 2000 component count exceeds the inspection limit.");
-    }
-    const bpcc = this.one(children, "bpcc", precision === 255);
-    let descriptors;
-    if (precision === 255) {
-      this.size(bpcc, count);
-      descriptors = this.bytes.subarray(bpcc.data, bpcc.end);
-    } else {
-      if (bpcc) {
-        unknown(
-          "A per-component precision box with uniform ihdr precision is outside this inspection."
-        );
-      }
-      descriptors = new Uint8Array(count).fill(precision);
-    }
-    if (Array.from(descriptors).some(value => (value & 127) >= 38)) {
-      fail("The JPEG 2000 sample precision is outside 1 to 38 bits.");
     }
     if (codestream.offset < header.end) {
       fail("The codestream appears before the complete JP2 header.");
@@ -236,6 +220,31 @@ class Jp2HeaderInspection {
     }
     if (!this.view.getUint32(start + 24) || !this.view.getUint32(start + 28)) {
       fail("The codestream declares an empty tile grid.");
+    }
+    return { count, precision, start };
+  }
+
+  image(header, children, codestream) {
+    const { count, precision, start } = this.componentInfo(
+      header,
+      children,
+      codestream
+    );
+    const bpcc = this.one(children, "bpcc", precision === 255);
+    let descriptors;
+    if (precision === 255) {
+      this.size(bpcc, count);
+      descriptors = this.bytes.subarray(bpcc.data, bpcc.end);
+    } else {
+      if (bpcc) {
+        unknown(
+          "A per-component precision box with uniform ihdr precision is outside this inspection."
+        );
+      }
+      descriptors = new Uint8Array(count).fill(precision);
+    }
+    if (Array.from(descriptors).some(value => (value & 127) >= 38)) {
+      fail("The JPEG 2000 sample precision is outside 1 to 38 bits.");
     }
     for (let i = 0; i < count; i++) {
       const field = start + 42 + 3 * i;
@@ -346,7 +355,7 @@ class Jp2HeaderInspection {
     return alphaType;
   }
 
-  header() {
+  container() {
     const boxes = this.boxes(0, this.bytes.length);
     const signature = this.one(boxes, "jP  ");
     this.size(signature, 4);
@@ -365,6 +374,9 @@ class Jp2HeaderInspection {
       (fileType.end - fileType.data) % 4
     ) {
       fail("The JP2 file type box has an invalid order or length.");
+    }
+    if (fileType.end - fileType.data > 4096) {
+      unknown("The JPEG 2000 brand list exceeds the inspection limit.");
     }
     const brands = [];
     for (let offset = fileType.data; offset < fileType.end; offset += 4) {
@@ -389,6 +401,11 @@ class Jp2HeaderInspection {
     if (!codestreams.length) {
       fail("The JP2 file contains no codestream box.");
     }
+    return { header, children, codestreams };
+  }
+
+  header() {
+    const { header, children, codestreams } = this.container();
     const image = this.image(header, children, codestreams[0]);
     return { children, image, codestream: codestreams[0] };
   }
@@ -483,4 +500,4 @@ function inspectJpxAlpha(bytes, mode) {
   }
 }
 
-export { getJpxCodestream, inspectJpxAlpha };
+export { getJpxCodestream, headerInspection, inspectJpxAlpha };

@@ -47,7 +47,7 @@ The package does not access the DOM, PDF.js objects, invoices or files.
 ## JPEG 2000 API v1
 
 Pass the complete input to `JPXDecode` as a `Uint8Array` view after removing
-any outer filters. Both checks are synchronous, read only the supplied view
+any outer filters. All checks are synchronous, read only the supplied view
 and leave the bytes intact. The input limit is 4 MiB. A bare codestream
 starting with SOC (`FF 4F`) lacks the signature box of the required
 [JP2 or JPX file](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf#page=44)
@@ -55,10 +55,11 @@ and fails the wrapper check. Unsupported JPX extensions and exhausted
 inspection budgets can return `unknown`.
 
 ```js
-import { inspectJpxAlpha, inspectJpxCodestream } from "./index.js";
+import { checkJpxPdfA, inspectJpxAlpha, inspectJpxCodestream } from "./index.js";
 
 const alpha = inspectJpxAlpha(jp2Bytes, 1);
 const stream = inspectJpxCodestream(jp2Bytes);
+const rules = checkJpxPdfA(jp2Bytes, { hasColorSpace: false });
 ```
 
 - `inspectJpxAlpha(bytes, mode)` checks the header and channel definitions
@@ -74,11 +75,29 @@ const stream = inspectJpxCodestream(jp2Bytes);
   marker segments, tile-part boundaries and the final EOC marker. Once the
   wrapper is resolved, `counts` records header segments, tile parts, tiles and
   open-ended tile parts. A damaged codestream can have a valid alpha header.
+- `checkJpxPdfA(bytes, { hasColorSpace })` returns five independent
+  `{ id, status, detail }` findings for
+  [ISO 19005-3, 6.2.8.3-1 through -5](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-6283-1).
+  Set `hasColorSpace` to `true` for a verified PDF colour-space override,
+  `false` for confirmed absence and `null` for unresolved evidence.
+  The override only satisfies rules 2–4. Otherwise, a single `colr` or
+  the unique `APPROX=1` entry supplies the effective method and enumeration.
+  Ambiguous selection leaves the method and enumeration open. Unavailable
+  bytes, unsupported mappings or unverified JP2 and SIZ boundaries return
+  `unknown` for all five rules. These checks cover one direct JP2 codestream.
 
-Neither check decodes image packets or verifies rendered pixels. The caller
-handles PDF filters, document-wide limits, object reuse, rule IDs and locations.
+  [T.800 I.5.3.1 and I.5.3.6](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-T.800-201906-S%21%21PDF-E&lang=f&type=items#page=164)
+  distinguish signedness from precision and colour from opacity. A complete
+  `cdef` mapping excludes opacity channels from the colour count. A signed
+  8-bit sample still has 8 bits. Both cases can differ from veraPDF 1.30.2.
+  A `bpcc` box, excessive precision or proven differences between colour
+  channel depths fail rule 5. Conflicting header and SIZ declarations alone
+  leave rule 5 open and are checked separately by the wrapper inspection.
+
+The checks do not decode image packets or verify rendered pixels. The caller
+handles PDF filters, document-wide limits, object reuse and locations.
 If an outer filter cannot be resolved, leave the input unavailable. For
-`null` or `undefined` input, both checks return `unknown`. An empty
+`null` or `undefined` input, all checks return `unknown`. An empty
 `Uint8Array` fails the required wrapper check. Only a supplied byte view
 larger than 4 MiB triggers the input size limit.
 
