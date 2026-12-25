@@ -1,7 +1,7 @@
 {
   "name": "@streetblock/pdfa-validator",
-  "version": "0.13.0",
-  "description": "Local PDF/A checks for TrueType and Type 1 fonts, JPEG 2000 and Type 4 calculator functions",
+  "version": "0.14.0",
+  "description": "Local PDF/A checks for TrueType and Type 1 fonts, JPEG 2000, PDF signature structures and Type 4 calculator functions",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Streetblock/pdfa-validator.git"
@@ -17,6 +17,7 @@
       "fontFlags": "font_flags.js",
       "jpxAlpha": "jpx.js",
       "jpxPdfA": "jpx_pdfa.js",
+      "signatureContents": "signature.js",
       "jpxCodestream": "jpx_codestream.js",
       "trueType": "truetype.js",
       "type1Geometry": "type1_geometry.js",
@@ -31,6 +32,7 @@
     "font_flags.js",
     "jpx.js",
     "jpx_pdfa.js",
+    "signature.js",
     "jpx_codestream.js",
     "truetype.js",
     "type1_geometry.js",

@@ -1,8 +1,8 @@
 # Streetblock PDF/A validator
 
 This dependency-free ESM package inspects scalar Type 4 calculator programs used as
-soft-mask transfer functions, JPEG 2000 images in JP2 containers and selected
-TrueType and Type 1 font structures. A document-level PDF/A decision also
+soft-mask transfer functions, JPEG 2000 images in JP2 containers, PDF signature
+contents and selected TrueType and Type 1 font structures. A document-level PDF/A decision also
 requires a PDF parser, profile rules and a report.
 
 The checks run locally in Node, browsers and web workers. Clone this repository
@@ -43,6 +43,32 @@ Use the status for decisions.
 The caller resolves PDF objects, validates stream type, Domain and Range,
 applies decoding limits and associates the finding with a rule and location.
 The package does not access the DOM, PDF.js objects, invoices or files.
+
+## PDF signature contents API v1
+
+`checkSignatureContents(bytes)` takes the decoded PDF `/Contents` string as a
+`Uint8Array`. The caller must establish the signature field, verify the original
+string and check byte coverage separately. The synchronous result contains two
+`{ id, status, detail }` entries for [PDF/A rules 6.4.3-2 and 6.4.3-3](https://github.com/veraPDF/veraPDF-validation-profiles/wiki/PDFA-Parts-2-and-3-rules#rule-643-2).
+
+- Check the outer DER SignedData object, allowing only zero padding after it.
+  Each signer must have an embedded X.509 certificate matching the issuer and
+  serial number from [PKCS#7](https://www.rfc-editor.org/rfc/rfc2315#section-9.2)
+  or the [CMS key identifier](https://www.rfc-editor.org/rfc/rfc5652#section-5.3).
+  Exact issuer encodings are sufficient. An inconclusive directory name
+  comparison can leave the certificate check open.
+- Require exactly one top-level SignerInfo. Additional certificates and
+  countersignatures or timestamps in unsigned attributes do not add signers.
+  Malformed SignedData fails both checks. A missing certificate alone does
+  not invalidate a structurally readable signer count.
+
+These are structural checks. They do not authenticate the document or verify
+the digest, signature value, trust chain, revocation status or signing time.
+Algorithm-specific parameters, the semantics of extensions and nested
+timestamps remain outside this inspection. The reader limits input to 2 MiB,
+32,768 ASN.1 elements and nesting depth 32. Certificate matching is limited
+to 32 signers and 256 certificate choices. Unsupported high-tag-number forms,
+missing input and exhausted inspection budgets can yield `unknown`.
 
 ## JPEG 2000 API v1
 
