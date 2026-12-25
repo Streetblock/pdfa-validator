@@ -15,6 +15,7 @@
 
 import {
   checkCidTrueTypeRepertoire,
+  checkNonSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
@@ -22,6 +23,7 @@ import {
   readSymbolicTrueType,
   readTrueTypeMapping,
   readTrueTypeRepertoire,
+  readTrueTypeWidths,
   sfntSignature,
   trueTypeGlyphCount,
 } from "../index.js";
@@ -295,6 +297,51 @@ function sfnt(overrides = {}) {
   return bytes;
 }
 
+function metrics(units = 2048, count = 2) {
+  const head = zeros(54);
+  head.set(words(units), 18);
+  const hhea = zeros(36);
+  hhea.set(words(1, 0));
+  hhea.set(words(count), 34);
+  return { head, hhea, hmtx: words(0, -8, 1025, 37, 0) };
+}
+
+test("horizontal advances use the original GID and preserve fractional PDF units", () => {
+  const data = sfnt(metrics());
+  const original = data.slice();
+  const lookup = readTrueTypeWidths(data);
+  assert.equal(lookup(0), 0);
+  assert.equal(lookup(1), 500.48828125);
+  assert.equal(lookup(2), lookup(1));
+  for (const gid of [-1, 1.1, 3, 65535, null, NaN, "1"]) {
+    assert.equal(lookup(gid), null);
+  }
+  assert.deepEqual(data, original);
+  const full = { ...metrics(1000, 3), hmtx: words(0, 1, 2, 3, 40000, 5) };
+  assert.equal(readTrueTypeWidths(sfnt(full))(2), 40000);
+});
+
+test("invalid or truncated horizontal metrics cannot establish widths", () => {
+  const valid = metrics();
+  for (const overrides of [
+    {},
+    metrics(15),
+    metrics(16385),
+    metrics(1000, 0),
+    metrics(1000, 4),
+    { ...valid, hhea: zeros(35) },
+    { ...valid, hhea: zeros(36) },
+    { ...valid, hmtx: valid.hmtx.slice(0, -1) },
+    { ...valid, loca: words(0, 1, 2, 3) },
+  ]) {
+    assert.equal(readTrueTypeWidths(sfnt(overrides)), null);
+  }
+  const data = sfnt(valid);
+  for (let i = 0; i < data.length; i++) {
+    assert.equal(readTrueTypeWidths(data.subarray(0, i)), null);
+  }
+});
+
 function cmap(...subtables) {
   const records = words(0, subtables.length);
   const data = [];
@@ -438,6 +485,42 @@ test("symbolic TrueType checks encoding records independently of glyph selection
     );
   }
   assert.equal(checkSymbolicTrueTypeCmap(sfnt()).status, "unknown");
+});
+
+test("non-symbolic TrueType requires a record other than Microsoft Symbol", () => {
+  const symbol = [3, 0, format4(0xf041, 1)];
+  const shared = cmap(symbol, windows);
+  shared.splice(16, 4, ...words(0, 20));
+  for (const [data, expected] of [
+    [cmap(windows), "pass"],
+    [cmap(mac), "pass"],
+    [cmap(symbol, mac), "pass"],
+    [shared, "pass"],
+    [cmap(symbol), "fail"],
+    [cmap(symbol, symbol), "fail"],
+    [cmap(), "fail"],
+  ]) {
+    const result = checkNonSymbolicTrueTypeCmap(sfnt({ cmap: data }));
+    assert.equal(result.status, expected, result.detail);
+  }
+  assert.equal(checkNonSymbolicTrueTypeCmap(sfnt()).status, "fail");
+});
+
+test("damaged cmap records do not prove the absence of an encoding", () => {
+  const damaged = cmap(mac, windows);
+  damaged.splice(16, 4, ...words(0, 4));
+  for (const data of [
+    damaged,
+    cmap(mac).slice(0, 12),
+    words(1, 0),
+    words(0, 257),
+  ]) {
+    assert.equal(
+      checkNonSymbolicTrueTypeCmap(sfnt({ cmap: data })).status,
+      "unknown"
+    );
+  }
+  assert.equal(checkNonSymbolicTrueTypeCmap(zeros(16)).status, "unknown");
 });
 
 test("SFNT signatures, short and long glyph offsets, and empty glyphs", () => {

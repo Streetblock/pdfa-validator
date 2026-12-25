@@ -100,6 +100,42 @@ function trueTypeGlyphCount(bytes) {
   return readGlyphCount(readSfntTables(bytes));
 }
 
+// Horizontal advances in the 1000-unit PDF text space. Glyphs after the
+// last long metric share its advance, but still need their own bearing.
+function readTrueTypeWidths(bytes) {
+  const tables = readSfntTables(bytes);
+  const glyphs = readGlyphCount(tables);
+  const hhea = tables?.get("hhea");
+  const hmtx = tables?.get("hmtx");
+  if (
+    !glyphs ||
+    !hhea ||
+    hhea.byteLength < 36 ||
+    hhea.getUint32(0) !== 0x00010000 ||
+    hhea.getInt16(32) !== 0 ||
+    !hmtx
+  ) {
+    return null;
+  }
+  const units = tables.get("head").getUint16(18);
+  const count = hhea.getUint16(34);
+  if (
+    units < 16 ||
+    units > 16384 ||
+    !count ||
+    count > glyphs ||
+    hmtx.byteLength < 4 * count + 2 * (glyphs - count)
+  ) {
+    return null;
+  }
+  return gid => {
+    if (!Number.isInteger(gid) || gid < 0 || gid >= glyphs) {
+      return null;
+    }
+    return (hmtx.getUint16(4 * Math.min(gid, count - 1)) * 1000) / units;
+  };
+}
+
 function readFormat4(view, windowsSymbol) {
   const count = view.getUint16(6) / 2;
   const startAt = 16 + 2 * count;
@@ -860,26 +896,65 @@ function checkSymbolicTrueTypeEncoding({ hasEncoding, baseEncoding }) {
   };
 }
 
-// PDF/A-3, 6.2.11.6-4 counts encoding records, even if they share bytes.
-// The existence of an encoding does not prove that a glyph can be read.
-function checkSymbolicTrueTypeCmap(bytes) {
-  const cmap = readOriginalTrueType(bytes)?.tables.get("cmap");
+// PDF/A-3, 6.2.11.6-1 and -4 count encoding records, even if they share
+// bytes. The separate glyph lookup checks the codes actually rendered.
+function originalCmapRecords(bytes) {
+  const font = readOriginalTrueType(bytes);
+  if (!font) {
+    return null;
+  }
+  const cmap = font.tables.get("cmap");
+  if (!cmap || (cmap.byteLength >= 4 && cmap.getUint32(0) === 0)) {
+    return { count: 0 };
+  }
   const directory = readCmapDirectory(cmap);
-  const unknown = {
-    status: "unknown",
-    detail: "The original TrueType cmap directory could not be verified.",
-  };
   if (!directory) {
-    return unknown;
+    return null;
   }
   const { directoryEnd, symbol } = directory;
+  let nonSymbolic = false;
   for (let at = 4; at < directoryEnd; at += 8) {
     const offset = cmap.getUint32(at + 4);
     if (offset < directoryEnd || offset + 6 > cmap.byteLength) {
-      return unknown;
+      return null;
     }
+    // Two copies of the same (3, 0) record are still purely symbolic.
+    nonSymbolic ||= cmap.getUint16(at) !== 3 || cmap.getUint16(at + 2) !== 0;
   }
-  if (cmap.getUint16(2) !== 1 && symbol === undefined) {
+  return { count: cmap.getUint16(2), symbol, nonSymbolic };
+}
+
+function unknownCmap() {
+  return {
+    status: "unknown",
+    detail: "The original TrueType cmap directory could not be verified.",
+  };
+}
+
+function checkNonSymbolicTrueTypeCmap(bytes) {
+  const records = originalCmapRecords(bytes);
+  if (!records) {
+    return unknownCmap();
+  }
+  if (!records.nonSymbolic) {
+    return {
+      status: "fail",
+      detail:
+        "The embedded non-symbolic TrueType font has no cmap encoding other than Microsoft Symbol (3, 0).",
+    };
+  }
+  return {
+    status: "pass",
+    detail: "The embedded TrueType program contains a non-symbolic cmap entry.",
+  };
+}
+
+function checkSymbolicTrueTypeCmap(bytes) {
+  const records = originalCmapRecords(bytes);
+  if (!records?.count) {
+    return unknownCmap();
+  }
+  if (records.count !== 1 && records.symbol === undefined) {
     return {
       status: "fail",
       detail:
@@ -894,6 +969,7 @@ function checkSymbolicTrueTypeCmap(bytes) {
 }
 
 export {
+  checkNonSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
@@ -902,6 +978,7 @@ export {
   readSymbolicTrueType,
   readTrueTypeMapping,
   readTrueTypeRepertoire,
+  readTrueTypeWidths,
   sfntSignature,
   trueTypeGlyphCount,
 };

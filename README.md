@@ -231,6 +231,11 @@ not repair the font.
   Macintosh standard ordering and the glyph-name-to-Unicode dictionary
   to cross-check Unicode mappings. Missing or ambiguous evidence yields
   `null`. Do not substitute names from a PDF encoding or ToUnicode.
+- `readTrueTypeWidths(bytes)` returns a horizontal advance lookup keyed
+  by original glyph ID for PDF/A rule `6.2.11.5-1`. Advances use 1000 units
+  per em without rounding. The reader accounts for the shared final metric
+  in [hmtx](https://learn.microsoft.com/en-us/typography/opentype/spec/hmtx).
+  Unreadable metrics or out-of-range glyph IDs yield `null`.
 - `trueTypeGlyphCount(bytes)` checks the glyph count and the offsets in
   `loca` against `glyf`. An empty outline is allowed. It returns the count
   or `null` if it cannot be verified.
@@ -280,6 +285,10 @@ of glyph lookup, including in rendering mode 3.
   true for a resolved entry and undefined for an unreadable one. A direct
   name or a named base fails. A dictionary without a resolved base stays
   unknown, since it is present but does not establish a named encoding.
+- `checkNonSymbolicTrueTypeCmap(bytes)` checks rule `6.2.11.6-1` for
+  non-symbolic fonts used for rendering. Duplicate Microsoft Symbol
+  records cannot establish a non-symbolic encoding. Glyph coverage
+  still requires checking the actual mappings for the codes used.
 - `checkSymbolicTrueTypeCmap(bytes)` checks rule `6.2.11.6-4` on an
   embedded program. It counts encoding records even when offsets are
   shared. Multiple records require Microsoft Symbol (3, 0). A damaged

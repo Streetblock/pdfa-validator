@@ -29,6 +29,7 @@ export {
 export { inspectJpxCodestream } from "./jpx_codestream.js";
 export { inspectJpxAlpha } from "./jpx.js";
 export {
+  checkNonSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeCmap,
   checkSymbolicTrueTypeEncoding,
   checkTrueTypeEncoding,
@@ -36,6 +37,7 @@ export {
   readSymbolicTrueType,
   readTrueTypeMapping,
   readTrueTypeRepertoire,
+  readTrueTypeWidths,
   sfntSignature,
   trueTypeGlyphCount,
 } from "./truetype.js";
