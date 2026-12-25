@@ -142,7 +142,7 @@ These are four distinct PDFs. The archived reports cite
 | --- | --- |
 | `alpha-02`, `codestream-02` | Identical PDFs. FlateDecode restores the 261 bytes of `alpha-01` and `codestream-01`. |
 | `open-02` | FlateDecode restores `open-01`, with `Psot = 0` in the last tile-part. |
-| `alpha-39` | Decoding 522 hex digits followed by `>` restores `alpha-01`. The current worker skips both library calls for this filter chain. |
+| `alpha-39` | Decoding 522 hex digits followed by `>` restores `alpha-01`. The archived worker skipped this filter chain. |
 | `alpha-04` | The two components are 8-bit grey and opacity. The `cdef` entries are `(0,0,1)` and `(1,1,0)`, so there is one colour channel. |
 
 The four filtered cases all have three 8-bit colour channels and one
@@ -154,10 +154,12 @@ For grey plus opacity it takes the
 [component count from `ihdr`](https://github.com/veraPDF/veraPDF-parser/blob/v1.30.2/src/main/java/org/verapdf/external/JPEG2000.java#L140-L159)
 as the colour count. Neither result establishes a violation in these samples.
 
-To support `alpha-39`, the PDF adapter can supply the decoded JP2 view to
-both existing checks after verifying the filter chain, parameters, hex
-syntax, end marker and byte budget. With that input both checks pass.
-Changing only the first SIZ precision from 8 to 9 bits makes both fail.
+The [PDF.js adapter](https://github.com/Streetblock/pdf.js/commit/0f7dbee229807e1884713c4f59bc91ce287eb3ff)
+now verifies the filter chain, parameters, hex syntax, end marker and
+byte budget for `alpha-39`. It shares the decoded bytes across the alpha,
+codestream and five PDF/A checks. All seven pass on this input.
+Changing only the first SIZ precision from 8 to 9 bits fails the alpha
+and codestream checks and PDF/A rule 5.
 Restricting opacity to red alone fails only the alpha check.
 
 ## CID collections API v1
